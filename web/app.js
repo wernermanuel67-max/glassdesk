@@ -7,8 +7,10 @@
   const pcHost = $("pc-host");
   const connectBtn = $("connect-btn");
   const monitorView = $("monitor-view");
+  const monitorWaiting = $("monitor-waiting");
+  const monitorWaitingText = $("monitor-waiting-text");
   const canvas = $("screen-canvas");
-  const ctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
+  const ctx = canvas.getContext("2d", { alpha: false });
   const hudBar = $("hud-bar");
   const hudServer = $("hud-server");
   const hudFps = $("hud-fps");
@@ -30,6 +32,7 @@
   let decoding = false;
   let pendingBlob = null;
   let framesThisSec = 0;
+  let totalFrames = 0;
   let lastFpsTick = performance.now();
 
   // Tabs
@@ -66,7 +69,10 @@
     }
 
     userDisconnected = false;
+    totalFrames = 0;
     setStatus("warn", "Verbinde …");
+    monitorWaitingText.textContent = "Verbinde mit PC …";
+    monitorWaiting.classList.remove("hidden");
 
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const url = `${proto}//${window.location.host}/ws`;
@@ -102,6 +108,8 @@
       }
       if (optReconnect.checked) {
         setStatus("warn", "Wiederverbinden …");
+        monitorWaitingText.textContent = "Verbindung unterbrochen – verbinde neu …";
+        monitorWaiting.classList.remove("hidden");
         reconnectTimer = setTimeout(connect, 2000);
       } else {
         setStatus("err", "Verbindung verloren");
@@ -110,7 +118,7 @@
     };
 
     ws.onerror = () => {
-      setStatus("err", "Verbindungsfehler");
+      setStatus("err", "WebSocket-Verbindungsfehler");
     };
   }
 
@@ -132,11 +140,9 @@
       pcName.textContent = msg.server || "CachyOS PC";
       hudServer.textContent = msg.server || "Verbunden";
       setStatus("ok", `Verbunden mit ${msg.server || "PC"}`);
+      monitorWaitingText.textContent = "Warte auf ersten Frame vom PC …";
       monitorView.classList.remove("hidden");
       hudBar.classList.remove("hidden");
-      if (document.documentElement.requestFullscreen) {
-        document.documentElement.requestFullscreen().catch(() => {});
-      }
     } else if (msg.type === "pong") {
       const rtt = Math.max(0, performance.now() - Number(msg.t));
       const label = `${rtt.toFixed(1)} ms`;
@@ -148,30 +154,61 @@
   function handleBinaryFrame(buffer) {
     const view = new DataView(buffer);
     if (buffer.byteLength <= 12) return;
-    // Verify "MSSJ"
     if (view.getUint8(0) !== 0x4d || view.getUint8(1) !== 0x53 ||
         view.getUint8(2) !== 0x53 || view.getUint8(3) !== 0x4a) {
       return;
     }
     const blob = new Blob([new Uint8Array(buffer, 12)], { type: "image/jpeg" });
     if (decoding) {
-      pendingBlob = blob;  // Always keep only the newest frame
+      pendingBlob = blob;
       return;
     }
     renderBlob(blob);
   }
 
+  function decodeViaImage(blob) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        resolve(img);
+      };
+      img.onerror = (err) => {
+        URL.revokeObjectURL(url);
+        reject(err);
+      };
+      img.src = url;
+    });
+  }
+
   async function renderBlob(blob) {
     decoding = true;
     try {
-      const bmp = await createImageBitmap(blob);
-      if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
-        canvas.width = bmp.width;
-        canvas.height = bmp.height;
+      let drawable;
+      if (typeof createImageBitmap === "function") {
+        try {
+          drawable = await createImageBitmap(blob);
+        } catch (_) {
+          drawable = await decodeViaImage(blob);
+        }
+      } else {
+        drawable = await decodeViaImage(blob);
       }
-      ctx.drawImage(bmp, 0, 0);
-      bmp.close();
 
+      if (canvas.width !== drawable.width || canvas.height !== drawable.height) {
+        canvas.width = drawable.width;
+        canvas.height = drawable.height;
+      }
+      ctx.drawImage(drawable, 0, 0);
+      if (typeof drawable.close === "function") {
+        drawable.close();
+      }
+
+      if (totalFrames === 0) {
+        monitorWaiting.classList.add("hidden");
+      }
+      totalFrames++;
       framesThisSec++;
       const now = performance.now();
       if (now - lastFpsTick >= 1000) {
@@ -181,7 +218,9 @@
         framesThisSec = 0;
         lastFpsTick = now;
       }
-    } catch (_) {
+    } catch (err) {
+      monitorWaitingText.textContent = "Dekodierungsfehler: " + String(err);
+      monitorWaiting.classList.remove("hidden");
     } finally {
       decoding = false;
       if (pendingBlob) {
@@ -216,7 +255,6 @@
   $("hud-disconnect-btn").addEventListener("click", disconnect);
   $("hud-hide-btn").addEventListener("click", () => hudBar.classList.add("hidden"));
 
-  // Map canvas touch/pointer coordinates cleanly to virtual monitor (0..1)
   function mapCoords(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
     if (!canvas.width || !canvas.height || !rect.width || !rect.height) {
