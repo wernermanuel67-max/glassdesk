@@ -1,6 +1,7 @@
 #include "mss/core/system_monitor.hpp"
 
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -518,6 +519,57 @@ bool SystemMonitor::toggle_app_mute(uint32_t sink_input_id) {
     const std::string id_s = std::to_string(sink_input_id);
     spawn_detached({"pactl", "set-sink-input-mute", id_s.c_str(), "toggle"});
     return true;
+}
+
+std::string SystemMonitor::search_tracks_json(const std::string& query) {
+    if (query.empty() || query.size() > 200) return "[]";
+
+    int pipe_fds[2]{-1, -1};
+    if (::pipe(pipe_fds) != 0) return "[]";
+
+    const pid_t pid = ::fork();
+    if (pid < 0) {
+        ::close(pipe_fds[0]);
+        ::close(pipe_fds[1]);
+        return "[]";
+    }
+    if (pid == 0) {
+        ::close(pipe_fds[0]);
+        ::dup2(pipe_fds[1], STDOUT_FILENO);
+        ::close(pipe_fds[1]);
+        ::execlp("python3", "python3",
+                 "/home/manu/.gemini/antigravity/scratch/manu-second-screen/scripts/media_search.py",
+                 query.c_str(),
+                 static_cast<char*>(nullptr));
+        ::_exit(127);
+    }
+
+    ::close(pipe_fds[1]);
+    std::string out;
+    char buf[4096];
+    ssize_t n = 0;
+    while ((n = ::read(pipe_fds[0], buf, sizeof(buf))) > 0) {
+        out.append(buf, static_cast<size_t>(n));
+    }
+    ::close(pipe_fds[0]);
+    int st = 0;
+    ::waitpid(pid, &st, 0);
+    return out.empty() ? "[]" : out;
+}
+
+bool SystemMonitor::play_uri(const std::string& uri) {
+    if (uri.empty() || uri.size() > 512) return false;
+    if (uri.rfind("spotify:", 0) == 0 || uri.rfind("https://open.spotify.com/", 0) == 0) {
+        Logger::log(LogLevel::Info, "SpotifyHUD", "Spiele Spotify Track: " + uri);
+        spawn_detached({"playerctl", "-p", "spotify", "open", uri.c_str()});
+        return true;
+    }
+    if (uri.rfind("https://www.youtube.com/watch?v=", 0) == 0) {
+        Logger::log(LogLevel::Info, "SpotifyHUD", "Spiele YouTube Track: " + uri);
+        spawn_detached({"xdg-open", uri.c_str()});
+        return true;
+    }
+    return false;
 }
 
 bool SystemMonitor::search_and_play(const std::string& target, const std::string& query) {

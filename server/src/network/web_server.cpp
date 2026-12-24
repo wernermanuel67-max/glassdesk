@@ -376,6 +376,29 @@ void WebServer::handle_connection(int client_fd, const std::string& peer_ip) {
         send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
         return;
     }
+    if (path.rfind("/api/search-results?", 0) == 0) {
+        const std::string q = query_param(path, "q");
+        const std::string body = callbacks_.on_search_results_requested ? callbacks_.on_search_results_requested(q) : "[]";
+        std::ostringstream oss;
+        oss << "HTTP/1.1 200 OK\r\n"
+            << "Content-Type: application/json; charset=utf-8\r\n"
+            << "Content-Length: " << body.size() << "\r\n"
+            << "Cache-Control: no-store\r\n"
+            << "Connection: close\r\n\r\n"
+            << body;
+        const std::string resp = oss.str();
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
+    if (path.rfind("/api/play?", 0) == 0) {
+        const std::string uri = query_param(path, "uri");
+        const bool ok = callbacks_.on_play_uri_requested ? callbacks_.on_play_uri_requested(uri) : false;
+        const std::string body = std::string("{\"ok\":") + (ok ? "true" : "false") + "}";
+        const std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                                 std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
     if (path.rfind("/api/search?", 0) == 0) {
         const std::string target = query_param(path, "target");
         const std::string q = query_param(path, "q");

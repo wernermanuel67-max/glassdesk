@@ -327,24 +327,66 @@
     }, 1500);
   }
 
-  // Search & Play (Spotify / YouTube)
-  async function runSearch(target) {
+  // In-App Search & Direct Playback
+  async function runInAppSearch() {
     const input = $("sp-search-input");
-    if (!input) return;
+    const list = $("sp-search-results");
+    if (!input || !list) return;
     const q = input.value.trim();
     if (!q) return;
-    await fetch(`/api/search?target=${encodeURIComponent(target)}&q=${encodeURIComponent(q)}`, { method: "POST" }).catch(() => {});
     input.blur();
-    setTimeout(fetchMedia, 800);
+    list.innerHTML = '<div class="row"><span class="row-sub">Suche läuft …</span></div>';
+    try {
+      const res = await fetch(`/api/search-results?q=${encodeURIComponent(q)}`, { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const items = await res.json();
+      if (!items.length) {
+        list.innerHTML = '<div class="row"><span class="row-sub">Keine Treffer gefunden.</span></div>';
+        return;
+      }
+      list.innerHTML = "";
+      for (const item of items) {
+        const row = document.createElement("div");
+        row.className = "search-item";
+
+        const img = document.createElement("img");
+        img.className = "search-thumb";
+        img.src = item.art || "";
+        img.alt = "";
+
+        const info = document.createElement("div");
+        info.className = "search-info";
+        const t = document.createElement("div");
+        t.className = "search-title";
+        t.textContent = item.title || "";
+        const a = document.createElement("div");
+        a.className = "search-artist";
+        a.textContent = `${item.artist || ""}${item.source ? " · " + item.source.toUpperCase() : ""}`;
+        info.append(t, a);
+
+        const playBtn = document.createElement("button");
+        playBtn.className = "search-play-btn";
+        playBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="7 5 19 12 7 19"/></svg>';
+
+        const triggerPlay = async () => {
+          await fetch(`/api/play?uri=${encodeURIComponent(item.uri)}`, { method: "POST" }).catch(() => {});
+          setTimeout(fetchMedia, 900);
+        };
+        row.addEventListener("click", triggerPlay);
+
+        row.append(img, info, playBtn);
+        list.appendChild(row);
+      }
+    } catch (_) {
+      list.innerHTML = '<div class="row"><span class="row-sub">Suche fehlgeschlagen.</span></div>';
+    }
   }
-  const btnSearchSp = $("sp-search-spotify");
-  const btnSearchYt = $("sp-search-youtube");
+  const btnSearch = $("sp-search-btn");
   const searchInput = $("sp-search-input");
-  if (btnSearchSp) btnSearchSp.addEventListener("click", () => runSearch("spotify"));
-  if (btnSearchYt) btnSearchYt.addEventListener("click", () => runSearch("youtube"));
+  if (btnSearch) btnSearch.addEventListener("click", runInAppSearch);
   if (searchInput) {
     searchInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") runSearch("spotify");
+      if (e.key === "Enter") runInAppSearch();
     });
   }
 

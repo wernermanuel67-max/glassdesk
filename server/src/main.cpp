@@ -118,6 +118,12 @@ int main(int argc, char* argv[]) {
     web_cbs.on_app_mute_requested = [](uint32_t id) {
         return mss::SystemMonitor::toggle_app_mute(id);
     };
+    web_cbs.on_search_results_requested = [](const std::string& q) {
+        return mss::SystemMonitor::search_tracks_json(q);
+    };
+    web_cbs.on_play_uri_requested = [](const std::string& uri) {
+        return mss::SystemMonitor::play_uri(uri);
+    };
     web_cbs.on_search_requested = [](const std::string& target, const std::string& query) {
         return mss::SystemMonitor::search_and_play(target, query);
     };

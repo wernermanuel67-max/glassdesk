@@ -35,6 +35,8 @@ struct WebCallbacks {
     std::function<bool(int percent)> on_volume_requested;
     std::function<bool(uint32_t id, int percent)> on_app_volume_requested;
     std::function<bool(uint32_t id)> on_app_mute_requested;
+    std::function<std::string(const std::string& query)> on_search_results_requested;
+    std::function<bool(const std::string& uri)> on_play_uri_requested;
     std::function<bool(const std::string& target, const std::string& query)> on_search_requested;
     std::function<bool(const std::string& action_id)> on_action_requested;
 };
