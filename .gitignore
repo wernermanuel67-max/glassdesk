@@ -22,4 +22,6 @@ ipad/**/DerivedData/
 *.key
 *.crt
 *.p12
+*.env
+*.zip
 local.env

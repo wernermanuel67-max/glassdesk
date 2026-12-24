@@ -295,7 +295,7 @@ bool SystemMonitor::execute_action(const std::string& action_id) {
         return true;
     }
     if (action_id == "spotify_open") {
-        spawn_detached({"/home/manu/.local/bin/spotify", "--minimized"});
+        spawn_detached({"spotify", "--minimized"});
         return true;
     }
     if (action_id == "vol_up") {
@@ -525,6 +525,21 @@ bool SystemMonitor::toggle_app_mute(uint32_t sink_input_id) {
 std::string SystemMonitor::search_tracks_json(const std::string& query) {
     if (query.empty() || query.size() > 200) return "[]";
 
+    std::filesystem::path script_path = std::filesystem::current_path() / "scripts" / "media_search.py";
+    std::error_code ec;
+    if (!std::filesystem::exists(script_path, ec)) {
+        const auto exe_dir = std::filesystem::read_symlink("/proc/self/exe", ec).parent_path();
+        for (const auto& cand : {exe_dir / "scripts" / "media_search.py",
+                                 exe_dir / ".." / "scripts" / "media_search.py",
+                                 exe_dir / ".." / ".." / "scripts" / "media_search.py"}) {
+            if (std::filesystem::exists(cand, ec)) {
+                script_path = cand;
+                break;
+            }
+        }
+    }
+    const std::string script_str = script_path.string();
+
     int pipe_fds[2]{-1, -1};
     if (::pipe(pipe_fds) != 0) return "[]";
 
@@ -539,7 +554,7 @@ std::string SystemMonitor::search_tracks_json(const std::string& query) {
         ::dup2(pipe_fds[1], STDOUT_FILENO);
         ::close(pipe_fds[1]);
         ::execlp("python3", "python3",
-                 "/home/manu/.gemini/antigravity/scratch/manu-second-screen/scripts/media_search.py",
+                 script_str.c_str(),
                  query.c_str(),
                  static_cast<char*>(nullptr));
         ::_exit(127);
@@ -572,7 +587,7 @@ bool SystemMonitor::play_uri(const std::string& uri) {
         } else {
             // Cold-start Spotify minimized so it never blocks the main monitor, then trigger OpenUri via MPRIS.
             const std::string uri_arg = "--uri=" + uri;
-            spawn_detached({"/home/manu/.local/bin/spotify", "--minimized", uri_arg.c_str()});
+            spawn_detached({"spotify", "--minimized", uri_arg.c_str()});
             std::thread([uri]() {
                 for (int i = 0; i < 20; ++i) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(500));

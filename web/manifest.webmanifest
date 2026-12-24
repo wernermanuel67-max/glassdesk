@@ -1,12 +1,12 @@
 {
-  "name": "Manu Second Screen",
-  "short_name": "Manu Screen",
-  "description": "Echter erweiterter Zweitmonitor für dein iPad",
+  "name": "GlassDesk",
+  "short_name": "GlassDesk",
+  "description": "Linux Second Screen, Spotify HUD & Live PC Dashboard for iPad",
   "start_url": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#000000",
-  "theme_color": "#007aff",
+  "background_color": "#08080a",
+  "theme_color": "#08080a",
   "icons": [
     {
       "src": "/icon.svg",

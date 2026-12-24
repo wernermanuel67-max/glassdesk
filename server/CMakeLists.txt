@@ -76,6 +76,7 @@ if(MSS_BUILD_TESTS)
 
     target_link_libraries(mss_tests PRIVATE mss_core GTest::gtest_main)
     target_compile_options(mss_tests PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_definitions(mss_tests PRIVATE MSS_PROJECT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
 
     include(GoogleTest)
     gtest_discover_tests(mss_tests)

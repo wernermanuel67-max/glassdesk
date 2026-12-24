@@ -53,7 +53,7 @@ TEST(WebServerTest, TurboJpegEncodesValidJpeg) {
 }
 
 TEST(WebServerTest, ServesHttpAndWebSocketHandshake) {
-    const auto web_root = std::filesystem::path("/home/manu/.gemini/antigravity/scratch/manu-second-screen/web");
+    const auto web_root = std::filesystem::path(MSS_PROJECT_ROOT) / "web";
     ASSERT_TRUE(std::filesystem::exists(web_root / "index.html"));
 
     mss::ServerConfig cfg;
@@ -87,7 +87,7 @@ TEST(WebServerTest, ServesHttpAndWebSocketHandshake) {
         }
         ::close(fd);
         EXPECT_NE(resp.find("200 OK"), std::string::npos);
-        EXPECT_NE(resp.find("Manu Second Screen"), std::string::npos);
+        EXPECT_NE(resp.find("GlassDesk"), std::string::npos);
     }
 
     // 2. WebSocket Upgrade + hello -> hello_ack

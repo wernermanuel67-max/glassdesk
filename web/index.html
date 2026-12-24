@@ -5,18 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="YouTube iPad">
+  <meta name="apple-mobile-web-app-title" content="GlassDesk">
   <meta name="theme-color" content="#08080a">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="apple-touch-icon" href="/icon.svg">
-  <title>Manu Second Screen</title>
+  <title>GlassDesk</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <div id="app-shell">
     <header class="top-bar">
-      <h1>Manu Second Screen</h1>
+      <h1>GlassDesk</h1>
       <div class="status-pill">
         <span id="status-dot" class="dot ok"></span>
         <span id="status-text">Bereit (<span id="pc-host">LAN</span>)</span>
@@ -271,9 +271,16 @@
       </section>
 
       <section class="card">
-        <div class="card-title">Info</div>
-        <div class="row"><span>Version</span><span class="row-sub">1.1.0 (CachyOS)</span></div>
-        <div class="row"><span>HUD im Monitor</span><span class="row-sub">3× tippen zum Ein-/Ausblenden</span></div>
+        <div class="card-title" data-i18n="info_title">Info</div>
+        <label class="row">
+          <span data-i18n="language">Sprache / Language</span>
+          <select id="opt-lang">
+            <option value="de">Deutsch</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+        <div class="row"><span>Version</span><span class="row-sub">1.2.0 (GlassDesk)</span></div>
+        <div class="row"><span data-i18n="hud_tip_label">HUD im Monitor</span><span class="row-sub" data-i18n="hud_tip">Maus oben / 3× tippen</span></div>
       </section>
     </main>
 

@@ -49,6 +49,94 @@
   document.addEventListener("gesturestart", (e) => e.preventDefault(), { passive: false });
   document.addEventListener("dblclick", (e) => e.preventDefault(), { passive: false });
 
+  // Bilingual UI (English & Deutsch)
+  const I18N = {
+    en: {
+      tabs: ["Home", "Spotify", "Dashboard", "Settings"],
+      modes: [
+        ["Second Monitor", "Extended desktop for your iPad"],
+        ["Spotify HUD", "Cover art, controls, seekbar & volume"],
+        ["PC Dashboard", "Live CPU, GPU, RAM & clock"],
+        ["Desk Mode", "Fullscreen clock, Spotify mini-player & stats"],
+        ["Settings", "Resolution, FPS, quality & docking"],
+      ],
+      dockTitle: "Monitor Position",
+      dockLabels: { left: "Left", above: "Top", below: "Bottom", right: "Right" },
+      spOpen: "Launch Spotify",
+      spSearchTitle: "Search & Play",
+      spSearchPh: "Search song or artist …",
+      searchBtn: "Search",
+      mixerTitle: "App Mixer",
+      hudHide: "Hide",
+      hudDisc: "Disconnect",
+      deskClose: "Close",
+      hudTipLabel: "Monitor HUD",
+      hudTip: "Mouse at top / 3× tap",
+    },
+    de: {
+      tabs: ["Start", "Spotify", "Dashboard", "Optionen"],
+      modes: [
+        ["Zweitmonitor", "Erweiterter Desktop für dein iPad"],
+        ["Spotify HUD", "Cover, Steuerung, Zeitleiste & Lautstärke"],
+        ["PC-Dashboard", "CPU, GPU, RAM & Uhrzeit"],
+        ["Desk-Modus", "Vollbild-Uhr, Spotify Mini-Player & Stats"],
+        ["Einstellungen", "Auflösung, FPS, Qualität & Position"],
+      ],
+      dockTitle: "Monitor-Position",
+      dockLabels: { left: "Links", above: "Oben", below: "Unten", right: "Rechts" },
+      spOpen: "Spotify starten",
+      spSearchTitle: "Suchen & direkt abspielen",
+      spSearchPh: "Song oder Künstler suchen …",
+      searchBtn: "Suchen",
+      mixerTitle: "App-Mixer",
+      hudHide: "Ausblenden",
+      hudDisc: "Trennen",
+      deskClose: "Schließen",
+      hudTipLabel: "HUD im Monitor",
+      hudTip: "Maus oben / 3× tippen",
+    },
+  };
+
+  function applyLanguage(lang) {
+    const t = I18N[lang] || I18N.en;
+    localStorage.setItem("mss_lang", lang);
+    document.documentElement.lang = lang;
+
+    document.querySelectorAll(".tab-btn").forEach((b, i) => {
+      if (t.tabs[i]) b.textContent = t.tabs[i];
+    });
+    document.querySelectorAll(".mode-card").forEach((c, i) => {
+      if (!t.modes[i]) return;
+      const mt = c.querySelector(".mode-title");
+      const ms = c.querySelector(".mode-sub");
+      if (mt) mt.textContent = t.modes[i][0];
+      if (ms) ms.textContent = t.modes[i][1];
+    });
+    const dockTitle = document.querySelector(".dock-card .row-title");
+    if (dockTitle) dockTitle.textContent = t.dockTitle;
+    document.querySelectorAll(".dock-pill[data-dock]").forEach((p) => {
+      if (t.dockLabels[p.dataset.dock]) p.textContent = t.dockLabels[p.dataset.dock];
+    });
+    if ($("sp-open-btn")) $("sp-open-btn").textContent = t.spOpen;
+    if ($("sp-search-btn")) $("sp-search-btn").textContent = t.searchBtn;
+    if ($("dr-search-btn")) $("dr-search-btn").textContent = t.searchBtn;
+    if ($("sp-search-input")) $("sp-search-input").placeholder = t.spSearchPh;
+    if ($("dr-search-input")) $("dr-search-input").placeholder = t.spSearchPh;
+    if ($("hud-hide-btn")) $("hud-hide-btn").textContent = t.hudHide;
+    if ($("hud-disconnect-btn")) $("hud-disconnect-btn").textContent = t.hudDisc;
+    if ($("desk-close-btn")) $("desk-close-btn").textContent = t.deskClose;
+    document.querySelectorAll("[data-i18n='hud_tip_label']").forEach((e) => (e.textContent = t.hudTipLabel));
+    document.querySelectorAll("[data-i18n='hud_tip']").forEach((e) => (e.textContent = t.hudTip));
+  }
+
+  const optLang = $("opt-lang");
+  const initialLang = localStorage.getItem("mss_lang") || ((navigator.language || "").startsWith("de") ? "de" : "en");
+  if (optLang) {
+    optLang.value = initialLang;
+    optLang.addEventListener("change", () => applyLanguage(optLang.value));
+  }
+  applyLanguage(initialLang);
+
   function syncDockUI(pos) {
     if (optDock) optDock.value = pos;
     document.querySelectorAll(".dock-pill").forEach((b) => {
