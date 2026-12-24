@@ -1,11 +1,12 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="de" data-theme="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="YouTube iPad">
+  <meta name="theme-color" content="#08080a">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="apple-touch-icon" href="/icon.svg">
@@ -16,56 +17,58 @@
   <div id="app-shell">
     <header class="top-bar">
       <h1>Manu Second Screen</h1>
-      <button id="theme-toggle" class="icon-btn" title="Hell / Dunkel umschalten" aria-label="Theme">◐</button>
+      <div class="status-pill">
+        <span id="status-dot" class="dot ok"></span>
+        <span id="status-text">Bereit (<span id="pc-host">LAN</span>)</span>
+      </div>
     </header>
 
     <!-- 1. STARTSEITE / MODUS-AUSWAHL -->
     <main id="tab-home" class="tab-panel active">
-      <section class="hero-card">
-        <img src="/icon.svg" alt="Manu Second Screen Logo" class="hero-logo">
-        <h2>Wähle deinen Modus</h2>
-        <div class="status-pill">
-          <span id="status-dot" class="dot ok"></span>
-          <span id="status-text">PC bereit (<span id="pc-host">LAN</span>)</span>
-        </div>
+      <section class="mode-grid">
+        <button id="connect-btn" class="mode-card featured">
+          <span class="mode-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="14" height="10" rx="2"/><path d="M6 18h6"/><path d="M9 14v4"/><rect x="13" y="9" width="9" height="11" rx="2" fill="#121216"/></svg>
+          </span>
+          <span class="mode-title">Zweitmonitor</span>
+          <span class="mode-sub">Erweiterter Desktop für dein iPad</span>
+        </button>
+
+        <button class="mode-card" data-jump="deck">
+          <span class="mode-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="10 8.5 16 12 10 15.5" fill="currentColor" stroke="none"/></svg>
+          </span>
+          <span class="mode-title">Spotify HUD</span>
+          <span class="mode-sub">Cover, Steuerung, Zeitleiste & Lautstärke</span>
+        </button>
+
+        <button class="mode-card" data-jump="dashboard">
+          <span class="mode-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          </span>
+          <span class="mode-title">PC-Dashboard</span>
+          <span class="mode-sub">CPU, GT 1030 GPU, RAM & Uhrzeit</span>
+        </button>
+
+        <button class="mode-card" data-jump="settings">
+          <span class="mode-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2" fill="#121216"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="15" cy="17" r="2" fill="#121216"/></svg>
+          </span>
+          <span class="mode-title">Einstellungen</span>
+          <span class="mode-sub">Auflösung, FPS, Qualität & Position</span>
+        </button>
       </section>
 
       <section class="card dock-card">
         <div class="row">
-          <span class="row-title">iPad-Position (Andocken)</span>
+          <span class="row-title">Monitor-Position</span>
           <div class="dock-pills" id="dock-pills">
-            <button class="dock-pill" data-dock="left">⬅️ Links</button>
-            <button class="dock-pill" data-dock="above">⬆️ Oben</button>
-            <button class="dock-pill" data-dock="below">⬇️ Unten</button>
-            <button class="dock-pill active" data-dock="right">➡️ Rechts</button>
+            <button class="dock-pill" data-dock="left">Links</button>
+            <button class="dock-pill" data-dock="above">Oben</button>
+            <button class="dock-pill" data-dock="below">Unten</button>
+            <button class="dock-pill active" data-dock="right">Rechts</button>
           </div>
         </div>
-      </section>
-
-      <section class="mode-grid">
-        <button id="connect-btn" class="mode-card accent">
-          <span class="mode-icon">🖥️</span>
-          <span class="mode-title">Zweitmonitor</span>
-          <span class="mode-sub">Echter erweiterter Desktop (YouTube iPad)</span>
-        </button>
-
-        <button class="mode-card" data-jump="deck">
-          <span class="mode-icon">🎵</span>
-          <span class="mode-title">Spotify HUD</span>
-          <span class="mode-sub">Cover, Play/Pause, Spulen, Shuffle & Lautstärke</span>
-        </button>
-
-        <button class="mode-card" data-jump="dashboard">
-          <span class="mode-icon">📊</span>
-          <span class="mode-title">PC-Dashboard</span>
-          <span class="mode-sub">Live CPU, GT 1030 GPU, RAM & Uhrzeit</span>
-        </button>
-
-        <button class="mode-card" data-jump="settings">
-          <span class="mode-icon">⚙️</span>
-          <span class="mode-title">Einstellungen</span>
-          <span class="mode-sub">Auflösung, FPS, Qualität & Verbindung</span>
-        </button>
       </section>
     </main>
 
@@ -75,14 +78,16 @@
         <div id="sp-bg-blur" class="sp-bg-blur"></div>
         <div class="sp-content">
           <div class="sp-top-row">
-            <span id="sp-player-badge" class="sp-badge">Spotify</span>
+            <span id="sp-player-badge" class="sp-badge">SPOTIFY</span>
             <button id="sp-open-btn" class="sp-mini-btn" data-action="spotify_open">Spotify starten</button>
           </div>
 
           <div class="sp-main">
             <div class="sp-cover-wrap">
               <img id="sp-cover" class="sp-cover hidden" alt="Album Cover">
-              <div id="sp-cover-placeholder" class="sp-cover-placeholder">🎵</div>
+              <div id="sp-cover-placeholder" class="sp-cover-placeholder">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+              </div>
             </div>
 
             <div class="sp-meta">
@@ -101,18 +106,32 @@
           </div>
 
           <div class="sp-controls">
-            <button id="sp-shuffle" class="sp-ctrl-btn" data-action="spotify_shuffle" title="Shuffle">🔀</button>
-            <button class="sp-ctrl-btn lg" data-action="spotify_prev" title="Zurück">⏮️</button>
-            <button id="sp-play" class="sp-play-btn" data-action="spotify_play_pause" title="Play / Pause">▶</button>
-            <button class="sp-ctrl-btn lg" data-action="spotify_next" title="Weiter">⏭️</button>
-            <button id="sp-loop" class="sp-ctrl-btn" data-action="spotify_loop" title="Wiederholen">🔁</button>
+            <button id="sp-shuffle" class="sp-ctrl-btn" data-action="spotify_shuffle" aria-label="Shuffle">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+            </button>
+            <button class="sp-ctrl-btn lg" data-action="spotify_prev" aria-label="Zurück">
+              <svg viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="5" width="2.5" height="14" rx="1"/><polygon points="20 5 9 12 20 19"/></svg>
+            </button>
+            <button id="sp-play" class="sp-play-btn" data-action="spotify_play_pause" aria-label="Play / Pause">
+              <svg id="sp-play-icon" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 5 19 12 7 19"/></svg>
+            </button>
+            <button class="sp-ctrl-btn lg" data-action="spotify_next" aria-label="Weiter">
+              <svg viewBox="0 0 24 24" fill="currentColor"><rect x="17.5" y="5" width="2.5" height="14" rx="1"/><polygon points="4 5 15 12 4 19"/></svg>
+            </button>
+            <button id="sp-loop" class="sp-ctrl-btn" data-action="spotify_loop" aria-label="Wiederholen">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+            </button>
           </div>
 
           <div class="sp-bottom-row">
-            <button id="tile-vol-mute" class="sp-pill-btn" data-action="vol_mute">🔊</button>
+            <button id="tile-vol-mute" class="sp-pill-btn" data-action="vol_mute" aria-label="Ton stumm">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9 9 0 0 1 0 14"/></svg>
+            </button>
             <input id="sp-vol-slider" class="sp-slider vol" type="range" min="0" max="100" value="50" step="1">
             <span id="sp-vol-text" class="mono sp-vol-label">50%</span>
-            <button id="tile-mic-mute" class="sp-pill-btn" data-action="mic_mute" title="Mikrofon stumm">🎙️</button>
+            <button id="tile-mic-mute" class="sp-pill-btn" data-action="mic_mute" aria-label="Mikrofon stumm">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+            </button>
           </div>
         </div>
       </section>
@@ -215,8 +234,8 @@
       </section>
 
       <section class="card">
-        <div class="card-title">Über die Software</div>
-        <div class="row"><span>Version</span><span class="row-sub">1.1.0 (CachyOS Hub)</span></div>
+        <div class="card-title">Info</div>
+        <div class="row"><span>Version</span><span class="row-sub">1.1.0 (CachyOS)</span></div>
         <div class="row"><span>HUD im Monitor</span><span class="row-sub">3× tippen zum Ein-/Ausblenden</span></div>
       </section>
     </main>

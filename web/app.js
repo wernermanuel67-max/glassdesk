@@ -103,10 +103,13 @@
     btn.addEventListener("click", () => switchTab(btn.dataset.jump));
   });
 
-  $("theme-toggle").addEventListener("click", () => {
-    const cur = document.documentElement.getAttribute("data-theme");
-    document.documentElement.setAttribute("data-theme", cur === "dark" ? "light" : "dark");
-  });
+  const themeBtn = $("theme-toggle");
+  if (themeBtn) {
+    themeBtn.addEventListener("click", () => {
+      const cur = document.documentElement.getAttribute("data-theme");
+      document.documentElement.setAttribute("data-theme", cur === "dark" ? "light" : "dark");
+    });
+  }
 
   // Live Clock for Dashboard
   function updateClock() {
@@ -170,12 +173,14 @@
       $("sp-album").textContent = m.album || "";
 
       const playBtn = $("sp-play");
-      playBtn.textContent = m.status === "Playing" ? "⏸" : "▶";
+      playBtn.innerHTML = m.status === "Playing"
+        ? '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>'
+        : '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="7 5 19 12 7 19"/></svg>';
 
       $("sp-shuffle").classList.toggle("active", !!m.shuffle);
       const loopBtn = $("sp-loop");
       loopBtn.classList.toggle("active", m.loop && m.loop !== "None");
-      loopBtn.textContent = m.loop === "Track" ? "🔂" : "🔁";
+      loopBtn.style.opacity = (m.loop && m.loop !== "None") ? "1" : "0.75";
 
       if (!isSeeking) {
         const len = Math.max(0, Number(m.length_sec) || 0);
@@ -193,7 +198,6 @@
       }
 
       const volMuteBtn = $("tile-vol-mute");
-      volMuteBtn.textContent = m.volume_muted ? "🔇" : "🔊";
       volMuteBtn.classList.toggle("muted-on", !!m.volume_muted);
       $("tile-mic-mute").classList.toggle("muted-on", !!m.mic_muted);
 
