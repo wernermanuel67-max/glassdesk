@@ -588,6 +588,53 @@ input[type="checkbox"] {
 .hud-btn.danger { color: var(--danger); }
 .hud-btn.hidden { display: none; }
 
+/* In-Monitor Spotify Overlay Drawer */
+#hud-spotify-drawer {
+  position: fixed;
+  top: calc(max(14px, env(safe-area-inset-top)) + 52px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(520px, calc(100vw - 28px));
+  max-height: calc(100vh - 100px);
+  overflow-y: auto;
+  border-radius: 24px;
+  background: rgba(16, 16, 20, 0.86);
+  -webkit-backdrop-filter: blur(30px) saturate(140%);
+  backdrop-filter: blur(30px) saturate(140%);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--highlight), 0 22px 54px rgba(0, 0, 0, 0.72);
+  color: var(--text);
+  z-index: 120;
+}
+#hud-spotify-drawer.hidden { display: none; }
+.drawer-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+}
+.drawer-cover-wrap {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.drawer-search {
+  display: flex;
+  gap: 8px;
+  padding: 0 16px 14px;
+}
+.drawer-results {
+  max-height: 260px;
+  overflow-y: auto;
+}
+
 /* Search & App-Mixer */
 .search-row {
   display: flex;

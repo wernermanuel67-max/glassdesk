@@ -239,6 +239,15 @@
       if (dArtist) dArtist.textContent = hasTrack ? (m.artist || m.player || "") : "Spotify / Medien";
       if (dPlay) dPlay.innerHTML = playBtn.innerHTML;
 
+      const drTitle = $("dr-title");
+      const drArtist = $("dr-artist");
+      const drPlay = $("dr-play");
+      const drCover = $("dr-cover");
+      const drPh = $("dr-cover-ph");
+      if (drTitle) drTitle.textContent = hasTrack ? m.title : "Keine Wiedergabe";
+      if (drArtist) drArtist.textContent = hasTrack ? (m.artist || m.player || "") : "Spotify";
+      if (drPlay) drPlay.innerHTML = playBtn.innerHTML;
+
       if (m.art_url && m.art_url !== lastArtUrl) {
         lastArtUrl = m.art_url;
         cover.src = m.art_url;
@@ -248,6 +257,8 @@
         if (dCover) { dCover.src = m.art_url; dCover.classList.remove("hidden"); }
         if (dPh) dPh.classList.add("hidden");
         if (dBg) dBg.style.backgroundImage = `url("${m.art_url}")`;
+        if (drCover) { drCover.src = m.art_url; drCover.classList.remove("hidden"); }
+        if (drPh) drPh.classList.add("hidden");
       } else if (!m.art_url) {
         lastArtUrl = "";
         cover.classList.add("hidden");
@@ -256,6 +267,8 @@
         if (dCover) dCover.classList.add("hidden");
         if (dPh) dPh.classList.remove("hidden");
         if (dBg) dBg.style.backgroundImage = "none";
+        if (drCover) drCover.classList.add("hidden");
+        if (drPh) drPh.classList.remove("hidden");
       }
     } catch (_) {}
   }
@@ -327,24 +340,22 @@
     }, 1500);
   }
 
-  // In-App Search & Direct Playback
-  async function runInAppSearch() {
-    const input = $("sp-search-input");
-    const list = $("sp-search-results");
-    if (!input || !list) return;
-    const q = input.value.trim();
+  // In-App Search & Direct Playback (shared by Spotify tab + In-Monitor Spotify Drawer)
+  async function runSearchInto(inputEl, listEl) {
+    if (!inputEl || !listEl) return;
+    const q = inputEl.value.trim();
     if (!q) return;
-    input.blur();
-    list.innerHTML = '<div class="row"><span class="row-sub">Suche läuft …</span></div>';
+    inputEl.blur();
+    listEl.innerHTML = '<div class="row"><span class="row-sub">Suche läuft …</span></div>';
     try {
       const res = await fetch(`/api/search-results?q=${encodeURIComponent(q)}`, { cache: "no-store" });
       if (!res.ok) throw new Error("HTTP " + res.status);
       const items = await res.json();
       if (!items.length) {
-        list.innerHTML = '<div class="row"><span class="row-sub">Keine Treffer gefunden.</span></div>';
+        listEl.innerHTML = '<div class="row"><span class="row-sub">Keine Treffer gefunden.</span></div>';
         return;
       }
-      list.innerHTML = "";
+      listEl.innerHTML = "";
       for (const item of items) {
         const row = document.createElement("div");
         row.className = "search-item";
@@ -368,25 +379,51 @@
         playBtn.className = "search-play-btn";
         playBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="7 5 19 12 7 19"/></svg>';
 
-        const triggerPlay = async () => {
+        row.addEventListener("click", async () => {
           await fetch(`/api/play?uri=${encodeURIComponent(item.uri)}`, { method: "POST" }).catch(() => {});
-          setTimeout(fetchMedia, 900);
-        };
-        row.addEventListener("click", triggerPlay);
+          setTimeout(fetchMedia, 800);
+        });
 
         row.append(img, info, playBtn);
-        list.appendChild(row);
+        listEl.appendChild(row);
       }
     } catch (_) {
-      list.innerHTML = '<div class="row"><span class="row-sub">Suche fehlgeschlagen.</span></div>';
+      listEl.innerHTML = '<div class="row"><span class="row-sub">Suche fehlgeschlagen.</span></div>';
     }
   }
   const btnSearch = $("sp-search-btn");
   const searchInput = $("sp-search-input");
-  if (btnSearch) btnSearch.addEventListener("click", runInAppSearch);
+  if (btnSearch) btnSearch.addEventListener("click", () => runSearchInto(searchInput, $("sp-search-results")));
   if (searchInput) {
     searchInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") runInAppSearch();
+      if (e.key === "Enter") runSearchInto(searchInput, $("sp-search-results"));
+    });
+  }
+
+  // In-Monitor Spotify Drawer toggle (Zweitmonitor + Spotify gleichzeitig!)
+  const hudSpotifyBtn = $("hud-spotify-btn");
+  const hudSpotifyDrawer = $("hud-spotify-drawer");
+  let drawerTimer = null;
+  if (hudSpotifyBtn && hudSpotifyDrawer) {
+    hudSpotifyBtn.addEventListener("click", () => {
+      const opening = hudSpotifyDrawer.classList.contains("hidden");
+      hudSpotifyDrawer.classList.toggle("hidden", !opening);
+      if (opening) {
+        fetchMedia();
+        clearInterval(drawerTimer);
+        drawerTimer = setInterval(fetchMedia, 1500);
+      } else {
+        clearInterval(drawerTimer);
+        drawerTimer = null;
+      }
+    });
+  }
+  const drSearchBtn = $("dr-search-btn");
+  const drSearchInput = $("dr-search-input");
+  if (drSearchBtn) drSearchBtn.addEventListener("click", () => runSearchInto(drSearchInput, $("dr-search-results")));
+  if (drSearchInput) {
+    drSearchInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") runSearchInto(drSearchInput, $("dr-search-results"));
     });
   }
 
