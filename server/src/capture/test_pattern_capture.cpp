@@ -52,23 +52,23 @@ void TestPatternCapture::run_loop() {
 
         for (uint32_t y = 0; y < height_; ++y) {
             uint8_t* row = frame.data.data() + static_cast<size_t>(y) * frame.stride;
-            const uint8_t base_b = static_cast<uint8_t>(28 + (y * 30) / height_);
-            const uint8_t base_g = static_cast<uint8_t>(24 + (y * 18) / height_);
-            const uint8_t base_r = static_cast<uint8_t>(20 + (y * 14) / height_);
+            const uint8_t base_b = static_cast<uint8_t>(90 + (y * 110) / height_);
+            const uint8_t base_g = static_cast<uint8_t>(60 + (y * 80) / height_);
+            const uint8_t base_r = static_cast<uint8_t>(40 + (y * 60) / height_);
 
             for (uint32_t x = 0; x < width_; ++x) {
                 const bool in_bar = (x >= bar_x && x < bar_x + bar_w);
                 const bool on_grid = ((x % 120) == 0) || ((y % 120) == 0);
                 const size_t idx = static_cast<size_t>(x) * 4;
                 if (in_bar) {
-                    row[idx + 0] = 255;  // B
-                    row[idx + 1] = 159;  // G
-                    row[idx + 2] = 10;   // R (accent blue/cyan-ish in BGRA)
+                    row[idx + 0] = 255;
+                    row[idx + 1] = 220;
+                    row[idx + 2] = 60;
                     row[idx + 3] = 255;
                 } else if (on_grid) {
-                    row[idx + 0] = 68;
-                    row[idx + 1] = 64;
-                    row[idx + 2] = 60;
+                    row[idx + 0] = 200;
+                    row[idx + 1] = 200;
+                    row[idx + 2] = 200;
                     row[idx + 3] = 255;
                 } else {
                     row[idx + 0] = base_b;

@@ -124,14 +124,14 @@ bool PipeWireCapture::start(FrameCallback callback) {
     stream_listener_ = new spa_hook{};
     pw_stream_add_listener(stream_, stream_listener_, &kStreamEvents, this);
 
-    // Negotiate exact virtual monitor resolution & framerate with GNOME Mutter
+    // Negotiate exact virtual monitor resolution & variable framerate (0/1 min is REQUIRED by GNOME Mutter!)
     uint8_t pod_buf[1024]{};
     spa_pod_builder b = SPA_POD_BUILDER_INIT(pod_buf, sizeof(pod_buf));
     spa_rectangle def_size = SPA_RECTANGLE(req_width_, req_height_);
     spa_rectangle min_size = SPA_RECTANGLE(320, 240);
     spa_rectangle max_size = SPA_RECTANGLE(4096, 4096);
     spa_fraction def_fps = SPA_FRACTION(req_fps_, 1);
-    spa_fraction min_fps = SPA_FRACTION(1, 1);
+    spa_fraction min_fps = SPA_FRACTION(0, 1);
     spa_fraction max_fps = SPA_FRACTION(120, 1);
 
     const spa_pod* params[1];
@@ -148,7 +148,8 @@ bool PipeWireCapture::start(FrameCallback callback) {
             SPA_VIDEO_FORMAT_RGBx,
             SPA_VIDEO_FORMAT_RGBA),
         SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&def_size, &min_size, &max_size),
-        SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&def_fps, &min_fps, &max_fps)));
+        SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&def_fps, &min_fps, &max_fps),
+        SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&def_fps, &min_fps, &max_fps)));
 
     const int rc = pw_stream_connect(
         stream_,
@@ -220,6 +221,16 @@ void PipeWireCapture::handle_param_changed(uint32_t id, const void* param) {
     std::ostringstream oss;
     oss << "PipeWire Format ausgehandelt: " << actual_width_ << "x" << actual_height_;
     Logger::log(LogLevel::Info, "PipeWire", oss.str());
+
+    // Tell PipeWire we want CPU-mappable MemFd / MemPtr buffers (critical on NVIDIA Wayland)
+    uint8_t buf_pod[512]{};
+    spa_pod_builder b = SPA_POD_BUILDER_INIT(buf_pod, sizeof(buf_pod));
+    const spa_pod* params[1];
+    params[0] = reinterpret_cast<const spa_pod*>(spa_pod_builder_add_object(
+        &b,
+        SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
+        SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int((1 << SPA_DATA_MemFd) | (1 << SPA_DATA_MemPtr))));
+    pw_stream_update_params(stream_, params, 1);
 }
 
 void PipeWireCapture::handle_process() {
