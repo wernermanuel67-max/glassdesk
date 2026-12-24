@@ -167,18 +167,14 @@ bool LinuxPortalDisplay::create(uint32_t width, uint32_t height, uint16_t fps) {
         session_handle_ = it_sess->second.get<std::string>();
 
         // 2. RemoteDesktop.SelectDevices (Pointer=2 | Touchscreen=4 => 6)
+        // Note: xdg-desktop-portal-gnome rejects persist_mode on RemoteDesktop sessions.
         const std::string dev_tok = make_token("dev");
         const std::string dev_req_path = "/org/freedesktop/portal/desktop/request/" + sender + "/" + dev_tok;
-        const std::string saved_token = load_restore_token();
 
         auto dev_resp = call_portal_request(*connection_, dev_req_path, [&]() {
             std::map<std::string, sdbus::Variant> opts;
             opts["handle_token"] = sdbus::Variant(dev_tok);
             opts["types"] = sdbus::Variant(static_cast<uint32_t>(2 | 4));
-            opts["persist_mode"] = sdbus::Variant(static_cast<uint32_t>(2));  // Persist until revoked
-            if (!saved_token.empty()) {
-                opts["restore_token"] = sdbus::Variant(saved_token);
-            }
             sdbus::ObjectPath req_handle;
             portal_proxy_->callMethod("SelectDevices")
                 .onInterface(kRemoteDesktopIface)
@@ -202,10 +198,6 @@ bool LinuxPortalDisplay::create(uint32_t width, uint32_t height, uint16_t fps) {
             opts["types"] = sdbus::Variant(static_cast<uint32_t>(4));        // 4 = VIRTUAL
             opts["multiple"] = sdbus::Variant(false);
             opts["cursor_mode"] = sdbus::Variant(static_cast<uint32_t>(2));  // 2 = Embedded cursor
-            opts["persist_mode"] = sdbus::Variant(static_cast<uint32_t>(2));
-            if (!saved_token.empty()) {
-                opts["restore_token"] = sdbus::Variant(saved_token);
-            }
             sdbus::ObjectPath req_handle;
             portal_proxy_->callMethod("SelectSources")
                 .onInterface(kScreenCastIface)

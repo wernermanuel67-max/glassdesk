@@ -370,13 +370,15 @@ void WebServer::handle_ws_text(int client_fd, const std::string& peer_ip, const 
 
         session_started = true;
         if (callbacks_.on_client_connected) {
-            callbacks_.on_client_connected(WebClientRequest{
+            auto req = WebClientRequest{
                 .peer_ip = peer_ip,
                 .width = w,
                 .height = h,
                 .fps = fps,
                 .quality = quality,
-            });
+            };
+            // Run portal/capture setup asynchronously so WebSocket pings & disconnect stay responsive!
+            std::thread([cb = callbacks_.on_client_connected, req]() { cb(req); }).detach();
         }
     } else if (type == "ping") {
         const double t = json_get_number(text, "t", 0.0);
@@ -455,7 +457,14 @@ void WebServer::send_jpeg_frame(uint16_t width, uint16_t height, const std::vect
                 for (int i = 7; i >= 0; --i) hdr.push_back(static_cast<uint8_t>((len >> (i * 8)) & 0xFF));
             }
             if (send_all(fd, hdr.data(), hdr.size())) {
-                send_all(fd, packet.data(), packet.size());
+                if (send_all(fd, packet.data(), packet.size())) {
+                    static std::atomic<uint64_t> sent_frames{0};
+                    const auto n = sent_frames.fetch_add(1) + 1;
+                    if (n == 1) {
+                        Logger::log(LogLevel::Info, "WebServer",
+                                    "Erster Video-Frame gesendet (" + std::to_string(jpeg_bytes.size() / 1024) + " KB)");
+                    }
+                }
             }
         }
     }
