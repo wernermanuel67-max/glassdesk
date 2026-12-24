@@ -29,7 +29,29 @@
   let userDisconnected = false;
   let reconnectTimer = null;
   let pingTimer = null;
+  let wakeLock = null;
   let decoding = false;
+
+  async function requestWakeLock() {
+    if (!("wakeLock" in navigator)) return;
+    try {
+      wakeLock = await navigator.wakeLock.request("screen");
+    } catch (_) {
+    }
+  }
+
+  function releaseWakeLock() {
+    if (wakeLock) {
+      wakeLock.release().catch(() => {});
+      wakeLock = null;
+    }
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && ws && ws.readyState === WebSocket.OPEN) {
+      requestWakeLock();
+    }
+  });
   let pendingBlob = null;
   let framesThisSec = 0;
   let totalFrames = 0;
@@ -126,6 +148,7 @@
     userDisconnected = true;
     clearTimeout(reconnectTimer);
     stopPing();
+    releaseWakeLock();
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: "disconnect" }));
       ws.close();
@@ -143,6 +166,7 @@
       monitorWaitingText.textContent = "Warte auf ersten Frame vom PC …";
       monitorView.classList.remove("hidden");
       hudBar.classList.remove("hidden");
+      requestWakeLock();
     } else if (msg.type === "pong") {
       const rtt = Math.max(0, performance.now() - Number(msg.t));
       const label = `${rtt.toFixed(1)} ms`;

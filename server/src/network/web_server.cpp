@@ -184,6 +184,12 @@ void WebServer::accept_loop() {
         ::setsockopt(client_fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
         int tos = IPTOS_LOWDELAY;
         ::setsockopt(client_fd, IPPROTO_IP, IP_TOS, &tos, sizeof(tos));
+        int sndbuf = 65536;
+        ::setsockopt(client_fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
+#ifdef TCP_NOTSENT_LOWAT
+        int lowat = 16384;
+        ::setsockopt(client_fd, IPPROTO_TCP, TCP_NOTSENT_LOWAT, &lowat, sizeof(lowat));
+#endif
 #ifdef TCP_QUICKACK
         int quickack = 1;
         ::setsockopt(client_fd, IPPROTO_TCP, TCP_QUICKACK, &quickack, sizeof(quickack));
