@@ -55,6 +55,17 @@ ConfigParseResult parse_cli_args(int argc, const char* const* argv) {
             if (!val || !parse_uint(*val, cfg.video_port) || cfg.video_port == 0) {
                 return {std::nullopt, "Ungültiger Wert für --video-port (1-65535)"};
             }
+        } else if (arg == "--web-port") {
+            auto val = require_value(arg);
+            if (!val || !parse_uint(*val, cfg.web_port) || cfg.web_port == 0) {
+                return {std::nullopt, "Ungültiger Wert für --web-port (1-65535)"};
+            }
+        } else if (arg == "--web-root") {
+            auto val = require_value(arg);
+            if (!val || val->empty()) {
+                return {std::nullopt, "Fehlender Wert für --web-root"};
+            }
+            cfg.web_root = std::string(*val);
         } else if (arg == "--width") {
             auto val = require_value(arg);
             if (!val || !parse_uint(*val, cfg.width) || cfg.width < 320 || cfg.width > 4096) {
@@ -115,6 +126,8 @@ std::string format_cli_help(const char* program_name) {
         << "  --bind <IP>         Bind-Adresse (Standard: 0.0.0.0)\n"
         << "  --port <Port>       TCP Control-Port (Standard: 48200)\n"
         << "  --video-port <Port> UDP Video-Port (Standard: 48201)\n"
+        << "  --web-port <Port>   iPad Web-App (PWA) HTTP/WS-Port (Standard: 8080)\n"
+        << "  --web-root <Pfad>   Ordner der Web-App (Standard: automatisch)\n"
         << "  --width <px>        Virtuelle Breite (Standard: 1620)\n"
         << "  --height <px>       Virtuelle Höhe (Standard: 1215)\n"
         << "  --fps <Hz>          Ziel-FPS (Standard: 60)\n"

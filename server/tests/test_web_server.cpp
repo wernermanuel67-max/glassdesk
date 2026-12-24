@@ -1,0 +1,135 @@
+#include <gtest/gtest.h>
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <filesystem>
+#include <future>
+#include <string>
+#include <vector>
+
+#include "mss/capture/frame_capture.hpp"
+#include "mss/encoder/turbojpeg_encoder.hpp"
+#include "mss/network/web_server.hpp"
+
+namespace {
+
+int connect_tcp(uint16_t port) {
+    int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    ::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+    if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+        ::close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+}  // namespace
+
+TEST(WebServerTest, TurboJpegEncodesValidJpeg) {
+    mss::encoder::TurboJpegEncoder enc;
+    enc.set_quality(75);
+
+    mss::capture::RawFrame frame;
+    frame.width = 320;
+    frame.height = 240;
+    frame.stride = 320 * 4;
+    frame.format = mss::capture::PixelFormat::BGRA;
+    frame.data.resize(static_cast<size_t>(frame.stride) * frame.height, 0x80);
+
+    std::vector<uint8_t> jpeg;
+    ASSERT_TRUE(enc.encode(frame, jpeg));
+    ASSERT_GT(jpeg.size(), 100u);
+    EXPECT_EQ(jpeg[0], 0xFF);
+    EXPECT_EQ(jpeg[1], 0xD8);  // JPEG SOI marker
+    EXPECT_EQ(jpeg[jpeg.size() - 2], 0xFF);
+    EXPECT_EQ(jpeg[jpeg.size() - 1], 0xD9);  // JPEG EOI marker
+}
+
+TEST(WebServerTest, ServesHttpAndWebSocketHandshake) {
+    const auto web_root = std::filesystem::path("/home/manu/.gemini/antigravity/scratch/manu-second-screen/web");
+    ASSERT_TRUE(std::filesystem::exists(web_root / "index.html"));
+
+    mss::ServerConfig cfg;
+    cfg.bind_address = "127.0.0.1";
+    cfg.web_port = 0;  // Ephemeral port
+    cfg.server_name = "Test-WebPC";
+
+    std::promise<mss::net::WebClientRequest> connected_promise;
+    auto connected_future = connected_promise.get_future();
+
+    mss::net::WebCallbacks cbs;
+    cbs.on_client_connected = [&](const mss::net::WebClientRequest& req) {
+        connected_promise.set_value(req);
+    };
+
+    mss::net::WebServer server(cfg, web_root, std::move(cbs));
+    ASSERT_TRUE(server.start());
+    ASSERT_GT(server.bound_port(), 0);
+
+    // 1. HTTP GET /
+    {
+        int fd = connect_tcp(server.bound_port());
+        ASSERT_GE(fd, 0);
+        const std::string req = "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+        ASSERT_EQ(::send(fd, req.data(), req.size(), 0), static_cast<ssize_t>(req.size()));
+        std::string resp;
+        char buf[1024];
+        ssize_t n = 0;
+        while ((n = ::recv(fd, buf, sizeof(buf), 0)) > 0) {
+            resp.append(buf, static_cast<size_t>(n));
+        }
+        ::close(fd);
+        EXPECT_NE(resp.find("200 OK"), std::string::npos);
+        EXPECT_NE(resp.find("Manu Second Screen"), std::string::npos);
+    }
+
+    // 2. WebSocket Upgrade + hello -> hello_ack
+    {
+        int fd = connect_tcp(server.bound_port());
+        ASSERT_GE(fd, 0);
+        const std::string upgrade =
+            "GET /ws HTTP/1.1\r\n"
+            "Host: localhost\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n";
+        ASSERT_EQ(::send(fd, upgrade.data(), upgrade.size(), 0), static_cast<ssize_t>(upgrade.size()));
+
+        char buf[1024]{};
+        const ssize_t n = ::recv(fd, buf, sizeof(buf) - 1, 0);
+        ASSERT_GT(n, 0);
+        const std::string resp(buf, static_cast<size_t>(n));
+        EXPECT_NE(resp.find("101 Switching Protocols"), std::string::npos);
+        EXPECT_NE(resp.find("s3pPLMBiTxaQ9kYGzzhZRbK+xOo="), std::string::npos);
+
+        // Send masked text frame: {"type":"hello","width":1280,"height":960,"fps":60,"quality":75}
+        const std::string payload = R"({"type":"hello","width":1280,"height":960,"fps":60,"quality":75})";
+        std::vector<uint8_t> frame;
+        frame.push_back(0x81);  // FIN + Text
+        frame.push_back(static_cast<uint8_t>(0x80 | payload.size()));  // Masked
+        const uint8_t mask[4] = {0x12, 0x34, 0x56, 0x78};
+        frame.insert(frame.end(), mask, mask + 4);
+        for (size_t i = 0; i < payload.size(); ++i) {
+            frame.push_back(static_cast<uint8_t>(payload[i]) ^ mask[i & 3]);
+        }
+        ASSERT_EQ(::send(fd, frame.data(), frame.size(), 0), static_cast<ssize_t>(frame.size()));
+
+        ASSERT_EQ(connected_future.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+        const auto client = connected_future.get();
+        EXPECT_EQ(client.width, 1280);
+        EXPECT_EQ(client.height, 960);
+        EXPECT_EQ(client.fps, 60);
+
+        ::close(fd);
+    }
+
+    server.stop();
+}

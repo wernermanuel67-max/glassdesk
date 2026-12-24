@@ -14,6 +14,39 @@ StreamSession::~StreamSession() {
     stop();
 }
 
+bool StreamSession::start_capture(uint16_t width, uint16_t height, uint16_t fps, capture::FrameCallback on_frame) {
+    bool use_test_pattern = (config_.capture_mode == "test");
+
+    if (!use_test_pattern) {
+        virtual_display_ = std::make_unique<display::LinuxPortalDisplay>();
+        if (virtual_display_->create(width, height, fps)) {
+            const auto dinfo = virtual_display_->info();
+            capture_ = std::make_unique<capture::PipeWireCapture>(
+                dinfo.pipewire_fd, dinfo.pipewire_node_id, width, height, fps);
+        } else {
+            Logger::log(LogLevel::Warn, "StreamSession",
+                        "Virtueller GNOME-Monitor nicht verfügbar – falle auf Testbild-Stream zurück.");
+            virtual_display_.reset();
+            use_test_pattern = true;
+        }
+    }
+
+    if (use_test_pattern) {
+        capture_ = std::make_unique<capture::TestPatternCapture>(width, height, fps);
+    }
+
+    if (!capture_->start(std::move(on_frame))) {
+        Logger::log(LogLevel::Error, "StreamSession", "Frame-Capture konnte nicht gestartet werden.");
+        return false;
+    }
+
+    std::ostringstream oss;
+    oss << "Capture aktiv (" << (use_test_pattern ? "Testbild" : "Virtueller GNOME-Monitor / PipeWire")
+        << "): " << width << "x" << height << " @ " << fps << " FPS";
+    Logger::log(LogLevel::Info, "StreamSession", oss.str());
+    return true;
+}
+
 bool StreamSession::start(const net::ClientSessionInfo& client) {
     std::lock_guard<std::mutex> lock(mutex_);
     stop();
@@ -37,26 +70,6 @@ bool StreamSession::start(const net::ClientSessionInfo& client) {
         return false;
     }
 
-    bool use_test_pattern = (config_.capture_mode == "test");
-
-    if (!use_test_pattern) {
-        virtual_display_ = std::make_unique<display::LinuxPortalDisplay>();
-        if (virtual_display_->create(client.width, client.height, client.fps)) {
-            const auto dinfo = virtual_display_->info();
-            capture_ = std::make_unique<capture::PipeWireCapture>(
-                dinfo.pipewire_fd, dinfo.pipewire_node_id, client.width, client.height, client.fps);
-        } else {
-            Logger::log(LogLevel::Warn, "StreamSession",
-                        "Virtueller GNOME-Monitor nicht verfügbar – falle auf Testbild-Stream zurück.");
-            virtual_display_.reset();
-            use_test_pattern = true;
-        }
-    }
-
-    if (use_test_pattern) {
-        capture_ = std::make_unique<capture::TestPatternCapture>(client.width, client.height, client.fps);
-    }
-
     auto on_frame = [this](const capture::RawFrame& frame) {
         encoder::EncodedPacket pkt;
         if (encoder_ && encoder_->encode(frame, pkt) && streamer_) {
@@ -64,18 +77,35 @@ bool StreamSession::start(const net::ClientSessionInfo& client) {
         }
     };
 
-    if (!capture_->start(std::move(on_frame))) {
-        Logger::log(LogLevel::Error, "StreamSession", "Frame-Capture konnte nicht gestartet werden.");
+    if (!start_capture(client.width, client.height, client.fps, std::move(on_frame))) {
         stop();
         return false;
     }
 
     active_ = true;
-    std::ostringstream oss;
-    oss << "Stream aktiv (" << (use_test_pattern ? "Testbild" : "Virtueller Monitor / PipeWire")
-        << "): " << client.width << "x" << client.height << " @ " << client.fps
-        << " FPS -> " << client.peer_ip << ":" << client.client_udp_port;
-    Logger::log(LogLevel::Info, "StreamSession", oss.str());
+    return true;
+}
+
+bool StreamSession::start_web(uint16_t width, uint16_t height, uint16_t fps, int jpeg_quality, WebFrameSink sink) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    stop();
+
+    jpeg_encoder_ = std::make_unique<encoder::TurboJpegEncoder>();
+    jpeg_encoder_->set_quality(jpeg_quality);
+
+    auto on_frame = [this, sink = std::move(sink)](const capture::RawFrame& frame) {
+        std::vector<uint8_t> jpeg;
+        if (jpeg_encoder_ && jpeg_encoder_->encode(frame, jpeg)) {
+            sink(static_cast<uint16_t>(frame.width), static_cast<uint16_t>(frame.height), jpeg);
+        }
+    };
+
+    if (!start_capture(width, height, fps, std::move(on_frame))) {
+        stop();
+        return false;
+    }
+
+    active_ = true;
     return true;
 }
 
@@ -97,6 +127,7 @@ void StreamSession::stop() {
         encoder_->close();
         encoder_.reset();
     }
+    jpeg_encoder_.reset();
 }
 
 void StreamSession::update_config(const proto::ConfigUpdateMessage& update) {
@@ -104,6 +135,12 @@ void StreamSession::update_config(const proto::ConfigUpdateMessage& update) {
     if (encoder_ && update.bitrate_kbps >= 500 && update.bitrate_kbps <= 50000) {
         config_.bitrate_kbps = update.bitrate_kbps;
         encoder_->update_bitrate(update.bitrate_kbps);
+    }
+}
+
+void StreamSession::update_jpeg_quality(int quality) {
+    if (jpeg_encoder_) {
+        jpeg_encoder_->set_quality(quality);
     }
 }
 

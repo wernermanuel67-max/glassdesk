@@ -1,0 +1,18 @@
+{
+  "name": "Manu Second Screen",
+  "short_name": "Manu Screen",
+  "description": "Echter erweiterter Zweitmonitor für dein iPad",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#000000",
+  "theme_color": "#007aff",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

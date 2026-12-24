@@ -1,0 +1,498 @@
+#include "mss/network/web_server.hpp"
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <openssl/evp.h>
+#include <openssl/sha.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+
+#include "mss/core/logger.hpp"
+
+namespace mss::net {
+
+namespace {
+
+std::string base64_encode(const uint8_t* data, size_t len) {
+    std::string out(((len + 2) / 3) * 4, '\0');
+    const int written = EVP_EncodeBlock(reinterpret_cast<unsigned char*>(out.data()), data, static_cast<int>(len));
+    if (written > 0) out.resize(static_cast<size_t>(written));
+    return out;
+}
+
+std::string compute_ws_accept(const std::string& client_key) {
+    static constexpr const char* kGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+    const std::string combined = client_key + kGuid;
+    unsigned char digest[SHA_DIGEST_LENGTH]{};
+    SHA1(reinterpret_cast<const unsigned char*>(combined.data()), combined.size(), digest);
+    return base64_encode(digest, SHA_DIGEST_LENGTH);
+}
+
+std::string trim(std::string s) {
+    while (!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ' || s.back() == '\t')) s.pop_back();
+    size_t start = 0;
+    while (start < s.size() && (s[start] == ' ' || s[start] == '\t')) ++start;
+    return s.substr(start);
+}
+
+std::string to_lower(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return s;
+}
+
+std::string mime_type_for(const std::filesystem::path& p) {
+    const auto ext = p.extension().string();
+    if (ext == ".html") return "text/html; charset=utf-8";
+    if (ext == ".js") return "application/javascript; charset=utf-8";
+    if (ext == ".css") return "text/css; charset=utf-8";
+    if (ext == ".webmanifest" || ext == ".json") return "application/manifest+json; charset=utf-8";
+    if (ext == ".svg") return "image/svg+xml";
+    if (ext == ".png") return "image/png";
+    return "application/octet-stream";
+}
+
+// Minimal, safe JSON field extractors for our simple flat control messages
+std::string json_get_string(const std::string& json, const std::string& key) {
+    const std::string needle = "\"" + key + "\"";
+    auto pos = json.find(needle);
+    if (pos == std::string::npos) return {};
+    pos = json.find(':', pos + needle.size());
+    if (pos == std::string::npos) return {};
+    pos = json.find('"', pos + 1);
+    if (pos == std::string::npos) return {};
+    auto end = json.find('"', pos + 1);
+    if (end == std::string::npos) return {};
+    return json.substr(pos + 1, end - pos - 1);
+}
+
+double json_get_number(const std::string& json, const std::string& key, double fallback) {
+    const std::string needle = "\"" + key + "\"";
+    auto pos = json.find(needle);
+    if (pos == std::string::npos) return fallback;
+    pos = json.find(':', pos + needle.size());
+    if (pos == std::string::npos) return fallback;
+    ++pos;
+    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
+    try {
+        return std::stod(json.substr(pos));
+    } catch (...) {
+        return fallback;
+    }
+}
+
+}  // namespace
+
+WebServer::WebServer(ServerConfig config, std::filesystem::path web_root, WebCallbacks callbacks)
+    : config_(std::move(config)), web_root_(std::move(web_root)), callbacks_(std::move(callbacks)) {}
+
+WebServer::~WebServer() {
+    stop();
+}
+
+bool WebServer::start() {
+    if (running_.load()) return true;
+
+    listen_fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (listen_fd_ < 0) {
+        Logger::log(LogLevel::Error, "WebServer", "socket() fehlgeschlagen.");
+        return false;
+    }
+
+    int opt = 1;
+    ::setsockopt(listen_fd_, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(config_.web_port);
+    if (::inet_pton(AF_INET, config_.bind_address.c_str(), &addr.sin_addr) != 1) {
+        ::close(listen_fd_);
+        listen_fd_ = -1;
+        return false;
+    }
+
+    if (::bind(listen_fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+        Logger::log(LogLevel::Error, "WebServer", "bind() fehlgeschlagen: " + std::string(std::strerror(errno)));
+        ::close(listen_fd_);
+        listen_fd_ = -1;
+        return false;
+    }
+
+    sockaddr_in bound{};
+    socklen_t bound_len = sizeof(bound);
+    if (::getsockname(listen_fd_, reinterpret_cast<sockaddr*>(&bound), &bound_len) == 0) {
+        bound_port_.store(ntohs(bound.sin_port));
+    }
+
+    if (::listen(listen_fd_, 16) < 0) {
+        ::close(listen_fd_);
+        listen_fd_ = -1;
+        return false;
+    }
+
+    running_.store(true);
+    accept_thread_ = std::thread(&WebServer::accept_loop, this);
+
+    Logger::log(LogLevel::Info, "WebServer",
+                "iPad Web-App (PWA) aktiv auf http://" + config_.bind_address + ":" +
+                    std::to_string(bound_port_.load()));
+    return true;
+}
+
+void WebServer::stop() {
+    if (!running_.exchange(false)) return;
+    {
+        std::lock_guard<std::mutex> lock(ws_send_mutex_);
+        if (active_ws_fd_ >= 0) {
+            ::shutdown(active_ws_fd_, SHUT_RDWR);
+        }
+    }
+    if (listen_fd_ >= 0) {
+        ::shutdown(listen_fd_, SHUT_RDWR);
+        ::close(listen_fd_);
+        listen_fd_ = -1;
+    }
+    if (accept_thread_.joinable()) {
+        accept_thread_.join();
+    }
+}
+
+void WebServer::accept_loop() {
+    while (running_.load()) {
+        pollfd pfd{};
+        pfd.fd = listen_fd_;
+        pfd.events = POLLIN;
+        if (::poll(&pfd, 1, 50) <= 0 || (pfd.revents & POLLIN) == 0) {
+            continue;
+        }
+
+        sockaddr_in peer{};
+        socklen_t peer_len = sizeof(peer);
+        const int client_fd = ::accept(listen_fd_, reinterpret_cast<sockaddr*>(&peer), &peer_len);
+        if (client_fd < 0) continue;
+
+        int nodelay = 1;
+        ::setsockopt(client_fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
+
+        char ip_buf[INET_ADDRSTRLEN]{};
+        ::inet_ntop(AF_INET, &peer.sin_addr, ip_buf, sizeof(ip_buf));
+        std::string peer_ip = ip_buf;
+
+        std::thread([this, client_fd, peer_ip]() {
+            handle_connection(client_fd, peer_ip);
+            ::close(client_fd);
+        }).detach();
+    }
+}
+
+void WebServer::handle_connection(int client_fd, const std::string& peer_ip) {
+    std::string request;
+    char buf[4096];
+    while (request.find("\r\n\r\n") == std::string::npos && request.size() < 16384 && running_.load()) {
+        pollfd pfd{.fd = client_fd, .events = POLLIN, .revents = 0};
+        if (::poll(&pfd, 1, 2000) <= 0) return;
+        const ssize_t n = ::recv(client_fd, buf, sizeof(buf), 0);
+        if (n <= 0) return;
+        request.append(buf, static_cast<size_t>(n));
+    }
+
+    std::istringstream iss(request);
+    std::string method, path, version;
+    iss >> method >> path >> version;
+    if (method != "GET") {
+        const std::string resp = "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
+
+    std::string ws_key;
+    bool is_ws_upgrade = false;
+    std::string line;
+    std::getline(iss, line);
+    while (std::getline(iss, line)) {
+        line = trim(line);
+        if (line.empty()) break;
+        const auto colon = line.find(':');
+        if (colon == std::string::npos) continue;
+        const std::string k = to_lower(trim(line.substr(0, colon)));
+        const std::string v = trim(line.substr(colon + 1));
+        if (k == "upgrade" && to_lower(v) == "websocket") is_ws_upgrade = true;
+        if (k == "sec-websocket-key") ws_key = v;
+    }
+
+    if (is_ws_upgrade && !ws_key.empty() && path == "/ws") {
+        const std::string accept_key = compute_ws_accept(ws_key);
+        const std::string resp =
+            "HTTP/1.1 101 Switching Protocols\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            "Sec-WebSocket-Accept: " + accept_key + "\r\n\r\n";
+        if (!send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size())) {
+            return;
+        }
+        handle_websocket(client_fd, peer_ip);
+        return;
+    }
+
+    serve_http_file(client_fd, path);
+}
+
+void WebServer::serve_http_file(int client_fd, const std::string& req_path) {
+    std::string clean = req_path;
+    if (const auto q = clean.find('?'); q != std::string::npos) clean.resize(q);
+    if (clean == "/" || clean.empty()) clean = "/index.html";
+
+    // Block path traversal
+    if (clean.find("..") != std::string::npos) {
+        const std::string resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
+
+    const auto file_path = web_root_ / clean.substr(1);
+    std::ifstream file(file_path, std::ios::binary);
+    if (!file) {
+        const std::string body = "404 Not Found";
+        const std::string resp = "HTTP/1.1 404 Not Found\r\nContent-Length: " + std::to_string(body.size()) +
+                                 "\r\nConnection: close\r\n\r\n" + body;
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
+
+    std::string body((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    std::ostringstream oss;
+    oss << "HTTP/1.1 200 OK\r\n"
+        << "Content-Type: " << mime_type_for(file_path) << "\r\n"
+        << "Content-Length: " << body.size() << "\r\n"
+        << "Cache-Control: no-cache\r\n"
+        << "Connection: close\r\n\r\n";
+    const std::string header = oss.str();
+    send_all(client_fd, reinterpret_cast<const uint8_t*>(header.data()), header.size());
+    send_all(client_fd, reinterpret_cast<const uint8_t*>(body.data()), body.size());
+}
+
+void WebServer::handle_websocket(int client_fd, const std::string& peer_ip) {
+    Logger::log(LogLevel::Info, "WebServer", "WebSocket verbunden von " + peer_ip);
+    {
+        std::lock_guard<std::mutex> lock(ws_send_mutex_);
+        active_ws_fd_ = client_fd;
+    }
+
+    auto read_exact = [&](uint8_t* dst, size_t len) -> bool {
+        size_t got = 0;
+        while (got < len && running_.load()) {
+            pollfd pfd{.fd = client_fd, .events = POLLIN, .revents = 0};
+            const int rc = ::poll(&pfd, 1, 100);
+            if (rc == 0) continue;
+            if (rc < 0) return false;
+            const ssize_t n = ::recv(client_fd, dst + got, len - got, 0);
+            if (n <= 0) return false;
+            got += static_cast<size_t>(n);
+        }
+        return got == len;
+    };
+
+    bool session_started = false;
+    while (running_.load()) {
+        uint8_t hdr[2]{};
+        if (!read_exact(hdr, 2)) break;
+
+        const uint8_t opcode = hdr[0] & 0x0F;
+        const bool masked = (hdr[1] & 0x80) != 0;
+        uint64_t payload_len = hdr[1] & 0x7F;
+
+        if (payload_len == 126) {
+            uint8_t ext[2]{};
+            if (!read_exact(ext, 2)) break;
+            payload_len = (static_cast<uint64_t>(ext[0]) << 8) | ext[1];
+        } else if (payload_len == 127) {
+            uint8_t ext[8]{};
+            if (!read_exact(ext, 8)) break;
+            payload_len = 0;
+            for (int i = 0; i < 8; ++i) payload_len = (payload_len << 8) | ext[i];
+        }
+        if (payload_len > 65536) break;
+
+        uint8_t mask[4]{};
+        if (masked && !read_exact(mask, 4)) break;
+
+        std::vector<uint8_t> payload(static_cast<size_t>(payload_len));
+        if (payload_len > 0 && !read_exact(payload.data(), payload.size())) break;
+
+        if (masked) {
+            for (size_t i = 0; i < payload.size(); ++i) payload[i] ^= mask[i & 3];
+        }
+
+        if (opcode == 0x08) {  // Close
+            break;
+        } else if (opcode == 0x09) {  // Ping -> Pong
+            send_ws_frame(client_fd, 0x0A, payload.data(), payload.size());
+        } else if (opcode == 0x01) {  // Text JSON
+            std::string text(reinterpret_cast<const char*>(payload.data()), payload.size());
+            handle_ws_text(client_fd, peer_ip, text, session_started);
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(ws_send_mutex_);
+        if (active_ws_fd_ == client_fd) {
+            active_ws_fd_ = -1;
+        }
+    }
+    if (session_started && callbacks_.on_client_disconnected) {
+        callbacks_.on_client_disconnected();
+    }
+    Logger::log(LogLevel::Info, "WebServer", "WebSocket getrennt: " + peer_ip);
+}
+
+void WebServer::handle_ws_text(int client_fd, const std::string& peer_ip, const std::string& text,
+                               bool& session_started) {
+    const std::string type = json_get_string(text, "type");
+    if (type == "hello") {
+        const uint16_t w = static_cast<uint16_t>(std::clamp(json_get_number(text, "width", config_.width), 320.0, 4096.0));
+        const uint16_t h = static_cast<uint16_t>(std::clamp(json_get_number(text, "height", config_.height), 240.0, 4096.0));
+        const uint16_t fps = static_cast<uint16_t>(std::clamp(json_get_number(text, "fps", config_.fps), 15.0, 120.0));
+        const int quality = static_cast<int>(std::clamp(json_get_number(text, "quality", 75.0), 30.0, 95.0));
+
+        std::ostringstream ack;
+        ack << "{\"type\":\"hello_ack\",\"server\":\"" << config_.server_name
+            << "\",\"width\":" << w << ",\"height\":" << h
+            << ",\"fps\":" << fps << ",\"mode\":\"" << config_.capture_mode << "\"}";
+        const std::string ack_str = ack.str();
+        send_ws_frame(client_fd, 0x01, reinterpret_cast<const uint8_t*>(ack_str.data()), ack_str.size());
+
+        session_started = true;
+        if (callbacks_.on_client_connected) {
+            callbacks_.on_client_connected(WebClientRequest{
+                .peer_ip = peer_ip,
+                .width = w,
+                .height = h,
+                .fps = fps,
+                .quality = quality,
+            });
+        }
+    } else if (type == "ping") {
+        const double t = json_get_number(text, "t", 0.0);
+        std::ostringstream pong;
+        pong << "{\"type\":\"pong\",\"t\":" << static_cast<uint64_t>(t) << "}";
+        const std::string pong_str = pong.str();
+        send_ws_frame(client_fd, 0x01, reinterpret_cast<const uint8_t*>(pong_str.data()), pong_str.size());
+    } else if (type == "quality") {
+        const int q = static_cast<int>(std::clamp(json_get_number(text, "quality", 75.0), 30.0, 95.0));
+        if (callbacks_.on_quality_changed) {
+            callbacks_.on_quality_changed(q);
+        }
+    } else if (type == "input") {
+        const std::string kind = json_get_string(text, "kind");
+        proto::InputEventMessage evt{};
+        if (kind == "down") evt.type = proto::InputEventType::PointerDown;
+        else if (kind == "up") evt.type = proto::InputEventType::PointerUp;
+        else if (kind == "scroll") evt.type = proto::InputEventType::Scroll;
+        else evt.type = proto::InputEventType::PointerMove;
+
+        evt.button = static_cast<uint8_t>(std::clamp(json_get_number(text, "btn", 1.0), 1.0, 3.0));
+        const double nx = std::clamp(json_get_number(text, "x", 0.0), 0.0, 1.0);
+        const double ny = std::clamp(json_get_number(text, "y", 0.0), 0.0, 1.0);
+        evt.x_norm = static_cast<uint16_t>(nx * 65535.0);
+        evt.y_norm = static_cast<uint16_t>(ny * 65535.0);
+        evt.scroll_dx = static_cast<int16_t>(json_get_number(text, "dx", 0.0));
+        evt.scroll_dy = static_cast<int16_t>(json_get_number(text, "dy", 0.0));
+
+        if (callbacks_.on_input_event) {
+            callbacks_.on_input_event(evt);
+        }
+    } else if (type == "disconnect") {
+        ::shutdown(client_fd, SHUT_RDWR);
+    }
+}
+
+void WebServer::send_jpeg_frame(uint16_t width, uint16_t height, const std::vector<uint8_t>& jpeg_bytes) {
+    if (jpeg_bytes.empty()) return;
+    if (frame_in_flight_.exchange(true)) {
+        return;  // Drop frame cleanly instead of queueing latency on slow Wi-Fi
+    }
+
+    int fd = -1;
+    {
+        std::lock_guard<std::mutex> lock(ws_send_mutex_);
+        fd = active_ws_fd_;
+        if (fd >= 0) {
+            std::vector<uint8_t> packet(12 + jpeg_bytes.size());
+            packet[0] = 'M';
+            packet[1] = 'S';
+            packet[2] = 'S';
+            packet[3] = 'J';
+            packet[4] = 0;
+            packet[5] = 0;
+            packet[6] = static_cast<uint8_t>((width >> 8) & 0xFF);
+            packet[7] = static_cast<uint8_t>(width & 0xFF);
+            packet[8] = static_cast<uint8_t>((height >> 8) & 0xFF);
+            packet[9] = static_cast<uint8_t>(height & 0xFF);
+            packet[10] = 0;
+            packet[11] = 0;
+            std::memcpy(packet.data() + 12, jpeg_bytes.data(), jpeg_bytes.size());
+
+            // Inline send while holding ws_send_mutex_
+            std::vector<uint8_t> hdr;
+            hdr.reserve(10);
+            hdr.push_back(static_cast<uint8_t>(0x80 | 0x02));  // FIN + Binary
+            const size_t len = packet.size();
+            if (len < 126) {
+                hdr.push_back(static_cast<uint8_t>(len));
+            } else if (len <= 65535) {
+                hdr.push_back(126);
+                hdr.push_back(static_cast<uint8_t>((len >> 8) & 0xFF));
+                hdr.push_back(static_cast<uint8_t>(len & 0xFF));
+            } else {
+                hdr.push_back(127);
+                for (int i = 7; i >= 0; --i) hdr.push_back(static_cast<uint8_t>((len >> (i * 8)) & 0xFF));
+            }
+            if (send_all(fd, hdr.data(), hdr.size())) {
+                send_all(fd, packet.data(), packet.size());
+            }
+        }
+    }
+
+    frame_in_flight_.store(false);
+}
+
+bool WebServer::send_ws_frame(int fd, uint8_t opcode, const uint8_t* data, size_t len) {
+    std::lock_guard<std::mutex> lock(ws_send_mutex_);
+    std::vector<uint8_t> hdr;
+    hdr.reserve(10);
+    hdr.push_back(static_cast<uint8_t>(0x80 | (opcode & 0x0F)));
+    if (len < 126) {
+        hdr.push_back(static_cast<uint8_t>(len));
+    } else if (len <= 65535) {
+        hdr.push_back(126);
+        hdr.push_back(static_cast<uint8_t>((len >> 8) & 0xFF));
+        hdr.push_back(static_cast<uint8_t>(len & 0xFF));
+    } else {
+        hdr.push_back(127);
+        for (int i = 7; i >= 0; --i) hdr.push_back(static_cast<uint8_t>((len >> (i * 8)) & 0xFF));
+    }
+    if (!send_all(fd, hdr.data(), hdr.size())) return false;
+    return len == 0 || send_all(fd, data, len);
+}
+
+bool WebServer::send_all(int fd, const uint8_t* data, size_t len) {
+    size_t sent = 0;
+    while (sent < len && running_.load()) {
+        const ssize_t n = ::send(fd, data + sent, len - sent, MSG_NOSIGNAL);
+        if (n <= 0) {
+            if (n < 0 && errno == EINTR) continue;
+            return false;
+        }
+        sent += static_cast<size_t>(n);
+    }
+    return sent == len;
+}
+
+}  // namespace mss::net

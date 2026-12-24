@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(manu_second_screen_server VERSION 0.6.0 LANGUAGES CXX)
+project(manu_second_screen_server VERSION 0.7.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -14,6 +14,7 @@ find_package(PkgConfig REQUIRED)
 
 pkg_check_modules(AVAHI REQUIRED IMPORTED_TARGET avahi-client)
 pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavcodec libavutil libswscale)
+pkg_check_modules(TURBOJPEG REQUIRED IMPORTED_TARGET libturbojpeg)
 pkg_check_modules(PIPEWIRE REQUIRED IMPORTED_TARGET libpipewire-0.3)
 pkg_check_modules(SDBUS REQUIRED IMPORTED_TARGET sdbus-c++)
 
@@ -26,9 +27,11 @@ add_library(mss_core STATIC
     src/network/mdns_advertiser.cpp
     src/network/control_server.cpp
     src/network/udp_video_streamer.cpp
+    src/network/web_server.cpp
     src/capture/test_pattern_capture.cpp
     src/capture/pipewire_capture.cpp
     src/encoder/x264_encoder.cpp
+    src/encoder/turbojpeg_encoder.cpp
     src/display/linux/linux_portal_display.cpp
 )
 
@@ -46,6 +49,7 @@ target_link_libraries(mss_core
         OpenSSL::Crypto
         PkgConfig::AVAHI
         PkgConfig::FFMPEG
+        PkgConfig::TURBOJPEG
         PkgConfig::PIPEWIRE
         PkgConfig::SDBUS
 )
@@ -66,6 +70,7 @@ if(MSS_BUILD_TESTS)
         tests/test_protocol.cpp
         tests/test_control_server.cpp
         tests/test_video_pipeline.cpp
+        tests/test_web_server.cpp
     )
 
     target_link_libraries(mss_tests PRIVATE mss_core GTest::gtest_main)

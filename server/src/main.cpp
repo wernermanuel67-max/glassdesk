@@ -1,6 +1,7 @@
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <filesystem>
 #include <iostream>
 #include <sstream>
 #include <thread>
@@ -10,12 +11,32 @@
 #include "mss/core/stream_session.hpp"
 #include "mss/network/control_server.hpp"
 #include "mss/network/mdns_advertiser.hpp"
+#include "mss/network/web_server.hpp"
 
 namespace {
 std::atomic<bool> g_stop_requested{false};
 
 void signal_handler(int) {
     g_stop_requested.store(true);
+}
+
+std::filesystem::path resolve_web_root(const std::string& configured, const char* argv0) {
+    if (!configured.empty()) {
+        return configured;
+    }
+    std::error_code ec;
+    const auto exe_dir = std::filesystem::canonical(argv0, ec).parent_path();
+    for (const auto& candidate : {
+             std::filesystem::current_path() / "web",
+             exe_dir / "web",
+             exe_dir / ".." / "web",
+             exe_dir / ".." / ".." / "web",
+         }) {
+        if (std::filesystem::exists(candidate / "index.html", ec)) {
+            return std::filesystem::canonical(candidate, ec);
+        }
+    }
+    return std::filesystem::current_path() / "web";
 }
 }  // namespace
 
@@ -41,12 +62,11 @@ int main(int argc, char* argv[]) {
 
     mss::StreamSession session(cfg);
 
+    // 1. Native iPad App Control Server (TLS + UDP H.264)
     mss::net::ControlCallbacks callbacks;
     callbacks.on_client_connected = [&](const mss::net::ClientSessionInfo& info) {
-        std::ostringstream oss;
-        oss << "iPad verbunden: '" << info.device_name << "' (" << info.peer_ip
-            << ") -> " << info.width << "x" << info.height << " @ " << info.fps << " FPS";
-        mss::Logger::log(mss::LogLevel::Info, "Main", oss.str());
+        mss::Logger::log(mss::LogLevel::Info, "Main",
+                         "Native iPad-App verbunden: '" + info.device_name + "' (" + info.peer_ip + ")");
         session.start(info);
     };
     callbacks.on_config_updated = [&](const mss::proto::ConfigUpdateMessage& upd) {
@@ -58,9 +78,8 @@ int main(int argc, char* argv[]) {
     callbacks.on_input_event = [&](const mss::proto::InputEventMessage& evt) {
         session.inject_input(evt);
     };
-    callbacks.on_client_disconnected = [&](uint8_t reason) {
-        mss::Logger::log(mss::LogLevel::Info, "Main",
-                         "iPad getrennt (Grund=" + std::to_string(reason) + ") – beende virtuellen Monitor.");
+    callbacks.on_client_disconnected = [&](uint8_t) {
+        mss::Logger::log(mss::LogLevel::Info, "Main", "Client getrennt – beende virtuellen Monitor.");
         session.stop();
     };
 
@@ -69,6 +88,38 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    // 2. iPad Safari PWA Web-Server (kein Mac / kein Xcode nötig!)
+    const auto web_root = resolve_web_root(cfg.web_root, argv[0]);
+    mss::net::WebServer* web_ptr = nullptr;
+    mss::net::WebCallbacks web_cbs;
+    web_cbs.on_client_connected = [&](const mss::net::WebClientRequest& req) {
+        std::ostringstream oss;
+        oss << "iPad Web-App verbunden (" << req.peer_ip << ") -> "
+            << req.width << "x" << req.height << " @ " << req.fps << " FPS (Qualität " << req.quality << ")";
+        mss::Logger::log(mss::LogLevel::Info, "Main", oss.str());
+        session.start_web(req.width, req.height, req.fps, req.quality,
+                          [&web_ptr](uint16_t w, uint16_t h, const std::vector<uint8_t>& jpeg) {
+                              if (web_ptr) web_ptr->send_jpeg_frame(w, h, jpeg);
+                          });
+    };
+    web_cbs.on_quality_changed = [&](int q) {
+        session.update_jpeg_quality(q);
+    };
+    web_cbs.on_input_event = [&](const mss::proto::InputEventMessage& evt) {
+        session.inject_input(evt);
+    };
+    web_cbs.on_client_disconnected = [&]() {
+        mss::Logger::log(mss::LogLevel::Info, "Main", "iPad Web-App getrennt – beende virtuellen Monitor.");
+        session.stop();
+    };
+
+    mss::net::WebServer web_server(cfg, web_root, std::move(web_cbs));
+    web_ptr = &web_server;
+    if (!web_server.start()) {
+        mss::Logger::log(mss::LogLevel::Warn, "Main", "Web-Server konnte nicht gestartet werden.");
+    }
+
+    // 3. mDNS / Bonjour Discovery
     mss::net::MdnsAdvertiser mdns;
     if (cfg.use_mdns) {
         mdns.start(mss::net::MdnsServiceInfo{
@@ -84,12 +135,14 @@ int main(int argc, char* argv[]) {
     }
 
     mss::Logger::log(mss::LogLevel::Info, "Main",
-                     "Manu Second Screen Server bereit (Modus: " + cfg.capture_mode + "). Beenden mit Strg+C.");
+                     "Manu Second Screen Server bereit (Modus: " + cfg.capture_mode +
+                         ", Web-Root: " + web_root.string() + "). Beenden mit Strg+C.");
     while (!g_stop_requested.load()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
 
     mdns.stop();
+    web_server.stop();
     server.stop();
     session.stop();
     return 0;

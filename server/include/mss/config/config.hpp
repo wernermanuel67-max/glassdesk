@@ -12,6 +12,8 @@ struct ServerConfig {
     std::string bind_address = "0.0.0.0";
     uint16_t control_port = 48200;
     uint16_t video_port = 48201;
+    uint16_t web_port = 8080;
+    std::string web_root;  // empty => auto-detect ./web or ../web
 
     // Default resolution tailored for iPad 8th Gen (4:3 aspect ratio, CPU-friendly on i7-4770)
     uint16_t width = 1620;

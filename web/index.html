@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Manu Screen">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <title>Manu Second Screen</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <!-- Main Shell (Startseite + Einstellungen) -->
+  <div id="app-shell">
+    <header class="top-bar">
+      <h1>Manu Second Screen</h1>
+      <button id="theme-toggle" class="icon-btn" title="Hell / Dunkel umschalten" aria-label="Theme">◐</button>
+    </header>
+
+    <main id="tab-home" class="tab-panel active">
+      <section class="hero-card">
+        <img src="/icon.svg" alt="Manu Second Screen Logo" class="hero-logo">
+        <h2>Manu Second Screen</h2>
+        <div class="status-pill">
+          <span id="status-dot" class="dot"></span>
+          <span id="status-text">Bereit zur Verbindung</span>
+        </div>
+        <button id="connect-btn" class="primary-btn">Als 2. Monitor verbinden</button>
+      </section>
+
+      <section class="card">
+        <div class="card-title">Verbundener PC</div>
+        <div class="row">
+          <div>
+            <div id="pc-name" class="row-title">CachyOS PC</div>
+            <div id="pc-host" class="row-sub">Automatisch erkannt</div>
+          </div>
+          <span class="badge">LAN</span>
+        </div>
+      </section>
+
+      <section class="card hint-card">
+        <div class="row-sub">
+          <strong>Tipp für echtes Vollbild:</strong> In Safari unten/oben auf <em>Teilen</em> → <em>„Zum Home-Bildschirm“</em> tippen und über das neue Icon starten.
+        </div>
+      </section>
+    </main>
+
+    <main id="tab-settings" class="tab-panel">
+      <section class="card">
+        <div class="card-title">Anzeige</div>
+        <label class="row">
+          <span>Auflösung</span>
+          <select id="opt-res">
+            <option value="1280x960">1280×960 (Flüssig)</option>
+            <option value="1620x1215" selected>1620×1215 (Empfohlen)</option>
+            <option value="2160x1620">2160×1620 (Retina)</option>
+          </select>
+        </label>
+        <label class="row">
+          <span>Bildrate (FPS)</span>
+          <select id="opt-fps">
+            <option value="30">30 FPS</option>
+            <option value="60" selected>60 FPS</option>
+          </select>
+        </label>
+        <label class="row">
+          <span>Bildqualität</span>
+          <select id="opt-quality">
+            <option value="55">Sparsam (Schnell)</option>
+            <option value="75" selected>Ausgewogen</option>
+            <option value="88">Hoch</option>
+          </select>
+        </label>
+      </section>
+
+      <section class="card">
+        <div class="card-title">Verbindung & Diagnose</div>
+        <label class="row">
+          <span>Automatisch wiederverbinden</span>
+          <input id="opt-reconnect" type="checkbox" checked>
+        </label>
+        <div class="row">
+          <span>Latenz</span>
+          <span id="diag-latency" class="mono">– ms</span>
+        </div>
+        <div class="row">
+          <span>Aktuelle FPS</span>
+          <span id="diag-fps" class="mono">0 FPS</span>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">Über die Software</div>
+        <div class="row"><span>Version</span><span class="row-sub">1.0.0 (CachyOS PWA)</span></div>
+        <div class="row"><span>HUD ein-/ausblenden</span><span class="row-sub">3× auf den Monitor tippen</span></div>
+      </section>
+    </main>
+
+    <nav class="tab-bar">
+      <button class="tab-btn active" data-tab="home">Startseite</button>
+      <button class="tab-btn" data-tab="settings">Einstellungen</button>
+    </nav>
+  </div>
+
+  <!-- Fullscreen Monitor Overlay -->
+  <div id="monitor-view" class="hidden">
+    <canvas id="screen-canvas"></canvas>
+    <div id="hud-bar">
+      <span id="hud-dot" class="dot ok"></span>
+      <span id="hud-server">Verbunden</span>
+      <span class="sep"></span>
+      <span id="hud-fps" class="mono">0 FPS</span>
+      <span id="hud-latency" class="mono muted">– ms</span>
+      <span class="sep"></span>
+      <button id="hud-hide-btn" class="hud-btn">Ausblenden</button>
+      <button id="hud-disconnect-btn" class="hud-btn danger">Trennen</button>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
