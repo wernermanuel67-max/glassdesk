@@ -256,8 +256,8 @@ void PipeWireCapture::handle_process() {
             frame.stride = stride;
             frame.format = pixel_format_;
             frame.pts_us = proto::steady_now_us();
-            frame.data.resize(total_bytes);
-            std::memcpy(frame.data.data(), static_cast<const uint8_t*>(d.data) + d.chunk->offset, total_bytes);
+            // Zero-copy view directly into PipeWire's mapped buffer (saves ~8 MB memcpy per frame!)
+            frame.external_ptr = static_cast<const uint8_t*>(d.data) + d.chunk->offset;
 
             if (callback_) {
                 callback_(frame);

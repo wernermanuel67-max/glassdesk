@@ -93,10 +93,12 @@ bool StreamSession::start_web(uint16_t width, uint16_t height, uint16_t fps, int
     jpeg_encoder_ = std::make_unique<encoder::TurboJpegEncoder>();
     jpeg_encoder_->set_quality(jpeg_quality);
 
-    auto on_frame = [this, sink = std::move(sink)](const capture::RawFrame& frame) {
-        std::vector<uint8_t> jpeg;
-        if (jpeg_encoder_ && jpeg_encoder_->encode(frame, jpeg)) {
-            sink(static_cast<uint16_t>(frame.width), static_cast<uint16_t>(frame.height), jpeg);
+    auto on_frame = [this, sink = std::move(sink), jpeg_buf = std::vector<uint8_t>{}](
+                        const capture::RawFrame& frame) mutable {
+        if (jpeg_encoder_ && frame.has_pixels() &&
+            jpeg_encoder_->encode_view(frame.pixels(), frame.width, frame.height, frame.stride, frame.format,
+                                       jpeg_buf)) {
+            sink(static_cast<uint16_t>(frame.width), static_cast<uint16_t>(frame.height), jpeg_buf);
         }
     };
 

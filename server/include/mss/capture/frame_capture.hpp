@@ -19,7 +19,11 @@ struct RawFrame {
     uint32_t stride = 0;
     PixelFormat format = PixelFormat::BGRA;
     uint64_t pts_us = 0;
+    const uint8_t* external_ptr = nullptr;  // Zero-copy view when non-null (valid only during callback)
     std::vector<uint8_t> data;
+
+    const uint8_t* pixels() const { return external_ptr ? external_ptr : data.data(); }
+    bool has_pixels() const { return external_ptr != nullptr || !data.empty(); }
 };
 
 using FrameCallback = std::function<void(const RawFrame&)>;

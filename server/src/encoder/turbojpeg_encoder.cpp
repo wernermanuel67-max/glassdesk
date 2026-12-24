@@ -3,7 +3,6 @@
 #include <turbojpeg.h>
 
 #include <algorithm>
-#include <cstring>
 
 #include "mss/core/logger.hpp"
 
@@ -27,37 +26,46 @@ void TurboJpegEncoder::set_quality(int quality) {
     quality_.store(std::clamp(quality, 30, 95), std::memory_order_relaxed);
 }
 
-bool TurboJpegEncoder::encode(const capture::RawFrame& frame, std::vector<uint8_t>& out_jpeg) {
+bool TurboJpegEncoder::encode_view(const uint8_t* pixels, uint32_t width, uint32_t height, uint32_t stride,
+                                   capture::PixelFormat format, std::vector<uint8_t>& out_jpeg) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!handle_ || frame.data.empty() || frame.width == 0 || frame.height == 0) {
+    if (!handle_ || !pixels || width == 0 || height == 0) {
         return false;
     }
 
-    const int pf = (frame.format == capture::PixelFormat::RGBA) ? TJPF_RGBX : TJPF_BGRX;
-    unsigned char* jpeg_buf = nullptr;
-    unsigned long jpeg_size = 0;
+    const int pf = (format == capture::PixelFormat::RGBA) ? TJPF_RGBX : TJPF_BGRX;
+    const unsigned long max_size = tjBufSize(static_cast<int>(width), static_cast<int>(height), TJSAMP_420);
+    if (out_jpeg.size() < max_size) {
+        out_jpeg.resize(max_size);
+    }
+
+    unsigned char* dst = out_jpeg.data();
+    unsigned long jpeg_size = max_size;
 
     const int rc = tjCompress2(
         handle_,
-        frame.data.data(),
-        static_cast<int>(frame.width),
-        static_cast<int>(frame.stride),
-        static_cast<int>(frame.height),
+        pixels,
+        static_cast<int>(width),
+        static_cast<int>(stride),
+        static_cast<int>(height),
         pf,
-        &jpeg_buf,
+        &dst,
         &jpeg_size,
         TJSAMP_420,
         quality_.load(std::memory_order_relaxed),
-        TJFLAG_FASTDCT);
+        TJFLAG_FASTDCT | TJFLAG_NOREALLOC);
 
-    if (rc != 0 || !jpeg_buf || jpeg_size == 0) {
-        if (jpeg_buf) tjFree(jpeg_buf);
+    if (rc != 0 || jpeg_size == 0) {
         return false;
     }
 
-    out_jpeg.assign(jpeg_buf, jpeg_buf + jpeg_size);
-    tjFree(jpeg_buf);
+    out_jpeg.resize(static_cast<size_t>(jpeg_size));
     return true;
+}
+
+bool TurboJpegEncoder::encode(const capture::RawFrame& frame, std::vector<uint8_t>& out_jpeg) {
+    if (frame.data.empty()) return false;
+    return encode_view(frame.data.data(), frame.width, frame.height, frame.stride, frame.format, out_jpeg);
 }
 
 }  // namespace mss::encoder

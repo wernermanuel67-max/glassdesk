@@ -2,11 +2,13 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <netinet/ip.h>
 #include <netinet/tcp.h>
 #include <openssl/evp.h>
 #include <openssl/sha.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/uio.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -180,6 +182,12 @@ void WebServer::accept_loop() {
 
         int nodelay = 1;
         ::setsockopt(client_fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
+        int tos = IPTOS_LOWDELAY;
+        ::setsockopt(client_fd, IPPROTO_IP, IP_TOS, &tos, sizeof(tos));
+#ifdef TCP_QUICKACK
+        int quickack = 1;
+        ::setsockopt(client_fd, IPPROTO_TCP, TCP_QUICKACK, &quickack, sizeof(quickack));
+#endif
 
         char ip_buf[INET_ADDRSTRLEN]{};
         ::inet_ntop(AF_INET, &peer.sin_addr, ip_buf, sizeof(ip_buf));
@@ -426,44 +434,66 @@ void WebServer::send_jpeg_frame(uint16_t width, uint16_t height, const std::vect
         std::lock_guard<std::mutex> lock(ws_send_mutex_);
         fd = active_ws_fd_;
         if (fd >= 0) {
-            std::vector<uint8_t> packet(12 + jpeg_bytes.size());
-            packet[0] = 'M';
-            packet[1] = 'S';
-            packet[2] = 'S';
-            packet[3] = 'J';
-            packet[4] = 0;
-            packet[5] = 0;
-            packet[6] = static_cast<uint8_t>((width >> 8) & 0xFF);
-            packet[7] = static_cast<uint8_t>(width & 0xFF);
-            packet[8] = static_cast<uint8_t>((height >> 8) & 0xFF);
-            packet[9] = static_cast<uint8_t>(height & 0xFF);
-            packet[10] = 0;
-            packet[11] = 0;
-            std::memcpy(packet.data() + 12, jpeg_bytes.data(), jpeg_bytes.size());
+            uint8_t mssj_hdr[12] = {
+                'M', 'S', 'S', 'J', 0, 0,
+                static_cast<uint8_t>((width >> 8) & 0xFF),
+                static_cast<uint8_t>(width & 0xFF),
+                static_cast<uint8_t>((height >> 8) & 0xFF),
+                static_cast<uint8_t>(height & 0xFF),
+                0, 0,
+            };
 
-            // Inline send while holding ws_send_mutex_
-            std::vector<uint8_t> hdr;
-            hdr.reserve(10);
-            hdr.push_back(static_cast<uint8_t>(0x80 | 0x02));  // FIN + Binary
-            const size_t len = packet.size();
-            if (len < 126) {
-                hdr.push_back(static_cast<uint8_t>(len));
-            } else if (len <= 65535) {
-                hdr.push_back(126);
-                hdr.push_back(static_cast<uint8_t>((len >> 8) & 0xFF));
-                hdr.push_back(static_cast<uint8_t>(len & 0xFF));
+            uint8_t ws_hdr[10]{};
+            size_t ws_hdr_len = 0;
+            ws_hdr[ws_hdr_len++] = static_cast<uint8_t>(0x80 | 0x02);  // FIN + Binary
+            const size_t total_payload = sizeof(mssj_hdr) + jpeg_bytes.size();
+            if (total_payload < 126) {
+                ws_hdr[ws_hdr_len++] = static_cast<uint8_t>(total_payload);
+            } else if (total_payload <= 65535) {
+                ws_hdr[ws_hdr_len++] = 126;
+                ws_hdr[ws_hdr_len++] = static_cast<uint8_t>((total_payload >> 8) & 0xFF);
+                ws_hdr[ws_hdr_len++] = static_cast<uint8_t>(total_payload & 0xFF);
             } else {
-                hdr.push_back(127);
-                for (int i = 7; i >= 0; --i) hdr.push_back(static_cast<uint8_t>((len >> (i * 8)) & 0xFF));
+                ws_hdr[ws_hdr_len++] = 127;
+                for (int i = 7; i >= 0; --i) {
+                    ws_hdr[ws_hdr_len++] = static_cast<uint8_t>((total_payload >> (i * 8)) & 0xFF);
+                }
             }
-            if (send_all(fd, hdr.data(), hdr.size())) {
-                if (send_all(fd, packet.data(), packet.size())) {
-                    static std::atomic<uint64_t> sent_frames{0};
-                    const auto n = sent_frames.fetch_add(1) + 1;
-                    if (n == 1) {
-                        Logger::log(LogLevel::Info, "WebServer",
-                                    "Erster Video-Frame gesendet (" + std::to_string(jpeg_bytes.size() / 1024) + " KB)");
+
+            // Zero-copy scatter-gather send via sendmsg()
+            iovec iov[3] = {
+                {ws_hdr, ws_hdr_len},
+                {mssj_hdr, sizeof(mssj_hdr)},
+                {const_cast<uint8_t*>(jpeg_bytes.data()), jpeg_bytes.size()},
+            };
+            msghdr msg{};
+            msg.msg_iov = iov;
+            msg.msg_iovlen = 3;
+
+            const size_t expected_total = ws_hdr_len + total_payload;
+            const ssize_t first_sent = ::sendmsg(fd, &msg, MSG_NOSIGNAL);
+            bool ok = (first_sent == static_cast<ssize_t>(expected_total));
+            if (first_sent > 0 && !ok) {
+                // Handle rare partial sendmsg cleanly
+                size_t remaining_skip = static_cast<size_t>(first_sent);
+                ok = true;
+                for (int k = 0; k < 3 && ok; ++k) {
+                    if (remaining_skip >= iov[k].iov_len) {
+                        remaining_skip -= iov[k].iov_len;
+                    } else {
+                        const uint8_t* ptr = static_cast<const uint8_t*>(iov[k].iov_base) + remaining_skip;
+                        ok = send_all(fd, ptr, iov[k].iov_len - remaining_skip);
+                        remaining_skip = 0;
                     }
+                }
+            }
+
+            if (ok) {
+                static std::atomic<uint64_t> sent_frames{0};
+                const auto n = sent_frames.fetch_add(1) + 1;
+                if (n == 1) {
+                    Logger::log(LogLevel::Info, "WebServer",
+                                "Erster Video-Frame gesendet (" + std::to_string(jpeg_bytes.size() / 1024) + " KB)");
                 }
             }
         }

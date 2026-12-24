@@ -93,7 +93,7 @@ bool X264Encoder::init(const EncoderConfig& config) {
 
 bool X264Encoder::encode(const capture::RawFrame& frame, EncodedPacket& out) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!codec_ctx_ || !yuv_frame_ || !packet_ || frame.data.empty()) {
+    if (!codec_ctx_ || !yuv_frame_ || !packet_ || !frame.has_pixels()) {
         return false;
     }
 
@@ -118,7 +118,7 @@ bool X264Encoder::encode(const capture::RawFrame& frame, EncodedPacket& out) {
         return false;
     }
 
-    const uint8_t* src_slices[1] = {frame.data.data()};
+    const uint8_t* src_slices[1] = {frame.pixels()};
     const int src_strides[1] = {static_cast<int>(frame.stride)};
     sws_scale(sws_ctx_, src_slices, src_strides, 0, static_cast<int>(frame.height),
               yuv_frame_->data, yuv_frame_->linesize);
