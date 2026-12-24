@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iomanip>
 #include <sstream>
+#include <thread>
 #include <vector>
 
 #include "mss/core/logger.hpp"
@@ -294,7 +295,7 @@ bool SystemMonitor::execute_action(const std::string& action_id) {
         return true;
     }
     if (action_id == "spotify_open") {
-        spawn_detached({"spotify"});
+        spawn_detached({"/home/manu/.local/bin/spotify", "--minimized"});
         return true;
     }
     if (action_id == "vol_up") {
@@ -561,7 +562,31 @@ bool SystemMonitor::play_uri(const std::string& uri) {
     if (uri.empty() || uri.size() > 512) return false;
     if (uri.rfind("spotify:", 0) == 0 || uri.rfind("https://open.spotify.com/", 0) == 0) {
         Logger::log(LogLevel::Info, "SpotifyHUD", "Spiele Spotify Track: " + uri);
-        spawn_detached({"playerctl", "-p", "spotify", "open", uri.c_str()});
+        const std::string players = run_capture("playerctl -l 2>/dev/null");
+        if (players.find("spotify") != std::string::npos) {
+            spawn_detached({"gdbus", "call", "--session",
+                            "--dest", "org.mpris.MediaPlayer2.spotify",
+                            "--object-path", "/org/mpris/MediaPlayer2",
+                            "--method", "org.mpris.MediaPlayer2.Player.OpenUri",
+                            uri.c_str()});
+        } else {
+            // Cold-start Spotify minimized so it never blocks the main monitor, then trigger OpenUri via MPRIS.
+            const std::string uri_arg = "--uri=" + uri;
+            spawn_detached({"/home/manu/.local/bin/spotify", "--minimized", uri_arg.c_str()});
+            std::thread([uri]() {
+                for (int i = 0; i < 20; ++i) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                    if (run_capture("playerctl -l 2>/dev/null").find("spotify") != std::string::npos) {
+                        spawn_detached({"gdbus", "call", "--session",
+                                        "--dest", "org.mpris.MediaPlayer2.spotify",
+                                        "--object-path", "/org/mpris/MediaPlayer2",
+                                        "--method", "org.mpris.MediaPlayer2.Player.OpenUri",
+                                        uri.c_str()});
+                        break;
+                    }
+                }
+            }).detach();
+        }
         return true;
     }
     if (uri.rfind("https://www.youtube.com/watch?v=", 0) == 0) {
