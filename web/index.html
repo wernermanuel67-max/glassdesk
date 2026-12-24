@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Manu Screen">
+  <meta name="apple-mobile-web-app-title" content="YouTube iPad">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="apple-touch-icon" href="/icon.svg">
@@ -13,42 +13,149 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <!-- Main Shell (Startseite + Einstellungen) -->
   <div id="app-shell">
     <header class="top-bar">
       <h1>Manu Second Screen</h1>
       <button id="theme-toggle" class="icon-btn" title="Hell / Dunkel umschalten" aria-label="Theme">◐</button>
     </header>
 
+    <!-- 1. STARTSEITE / MODUS-AUSWAHL -->
     <main id="tab-home" class="tab-panel active">
       <section class="hero-card">
         <img src="/icon.svg" alt="Manu Second Screen Logo" class="hero-logo">
-        <h2>Manu Second Screen</h2>
+        <h2>Wähle deinen Modus</h2>
         <div class="status-pill">
-          <span id="status-dot" class="dot"></span>
-          <span id="status-text">Bereit zur Verbindung</span>
+          <span id="status-dot" class="dot ok"></span>
+          <span id="status-text">PC bereit (<span id="pc-host">LAN</span>)</span>
         </div>
-        <button id="connect-btn" class="primary-btn">Als 2. Monitor verbinden</button>
       </section>
 
-      <section class="card">
-        <div class="card-title">Verbundener PC</div>
+      <section class="card dock-card">
+        <div class="row">
+          <span class="row-title">iPad-Position (Andocken)</span>
+          <div class="dock-pills" id="dock-pills">
+            <button class="dock-pill" data-dock="left">⬅️ Links</button>
+            <button class="dock-pill" data-dock="above">⬆️ Oben</button>
+            <button class="dock-pill" data-dock="below">⬇️ Unten</button>
+            <button class="dock-pill active" data-dock="right">➡️ Rechts</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="mode-grid">
+        <button id="connect-btn" class="mode-card accent">
+          <span class="mode-icon">🖥️</span>
+          <span class="mode-title">Zweitmonitor</span>
+          <span class="mode-sub">Echter erweiterter Desktop (YouTube iPad)</span>
+        </button>
+
+        <button class="mode-card" data-jump="deck">
+          <span class="mode-icon">🎛️</span>
+          <span class="mode-title">Stream Deck</span>
+          <span class="mode-sub">Medien, Lautstärke, Mikro & Apps steuern</span>
+        </button>
+
+        <button class="mode-card" data-jump="dashboard">
+          <span class="mode-icon">📊</span>
+          <span class="mode-title">PC-Dashboard</span>
+          <span class="mode-sub">Live CPU, GT 1030 GPU, RAM & Uhrzeit</span>
+        </button>
+
+        <button class="mode-card" data-jump="settings">
+          <span class="mode-icon">⚙️</span>
+          <span class="mode-title">Einstellungen</span>
+          <span class="mode-sub">Auflösung, FPS, Qualität & Verbindung</span>
+        </button>
+      </section>
+    </main>
+
+    <!-- 2. STREAM DECK / MAKRO-PAD -->
+    <main id="tab-deck" class="tab-panel">
+      <section class="card now-playing-card">
         <div class="row">
           <div>
-            <div id="pc-name" class="row-title">CachyOS PC</div>
-            <div id="pc-host" class="row-sub">Automatisch erkannt</div>
+            <div class="row-sub">Aktuelle Wiedergabe</div>
+            <div id="deck-media-title" class="row-title">Keine Wiedergabe</div>
           </div>
-          <span class="badge">LAN</span>
+          <div id="deck-vol-badge" class="badge">🔊 –%</div>
         </div>
       </section>
 
-      <section class="card hint-card">
-        <div class="row-sub">
-          <strong>Tipp für echtes Vollbild:</strong> In Safari unten/oben auf <em>Teilen</em> → <em>„Zum Home-Bildschirm“</em> tippen und über das neue Icon starten.
+      <section class="deck-grid">
+        <button class="deck-tile" data-action="media_prev">
+          <span class="deck-icon">⏮️</span><span>Zurück</span>
+        </button>
+        <button class="deck-tile primary" data-action="media_play_pause">
+          <span class="deck-icon">⏯️</span><span>Play / Pause</span>
+        </button>
+        <button class="deck-tile" data-action="media_next">
+          <span class="deck-icon">⏭️</span><span>Weiter</span>
+        </button>
+
+        <button class="deck-tile" data-action="vol_down">
+          <span class="deck-icon">🔉</span><span>Leiser</span>
+        </button>
+        <button class="deck-tile" id="tile-vol-mute" data-action="vol_mute">
+          <span class="deck-icon">🔇</span><span>Ton Stumm</span>
+        </button>
+        <button class="deck-tile" data-action="vol_up">
+          <span class="deck-icon">🔊</span><span>Lauter</span>
+        </button>
+
+        <button class="deck-tile" id="tile-mic-mute" data-action="mic_mute">
+          <span class="deck-icon">🎙️</span><span>Mikro Stumm</span>
+        </button>
+        <button class="deck-tile" data-action="open_youtube">
+          <span class="deck-icon">▶️</span><span>YouTube</span>
+        </button>
+        <button class="deck-tile" data-action="open_terminal">
+          <span class="deck-icon">💻</span><span>Terminal</span>
+        </button>
+
+        <button class="deck-tile danger" data-action="lock_screen">
+          <span class="deck-icon">🔒</span><span>PC Sperren</span>
+        </button>
+      </section>
+    </main>
+
+    <!-- 3. LIVE PC-DASHBOARD -->
+    <main id="tab-dashboard" class="tab-panel">
+      <section class="card clock-card">
+        <div id="dash-clock" class="big-clock">--:--</div>
+        <div id="dash-date" class="row-sub">CachyOS Live-Telemetry</div>
+      </section>
+
+      <section class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">CPU (i7-4770)</div>
+          <div id="stat-cpu" class="stat-value">–%</div>
+          <div class="bar"><div id="bar-cpu" class="bar-fill"></div></div>
+          <div id="stat-cpu-temp" class="stat-sub">– °C</div>
+        </div>
+
+        <div class="stat-card">
+          <div id="stat-gpu-name" class="stat-label">GPU (GT 1030)</div>
+          <div id="stat-gpu" class="stat-value">–%</div>
+          <div class="bar"><div id="bar-gpu" class="bar-fill"></div></div>
+          <div id="stat-gpu-sub" class="stat-sub">– °C • – MB</div>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-label">Arbeitsspeicher</div>
+          <div id="stat-ram" class="stat-value">– GB</div>
+          <div class="bar"><div id="bar-ram" class="bar-fill"></div></div>
+          <div id="stat-ram-sub" class="stat-sub">von – GB</div>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-label">Netzwerk (LAN)</div>
+          <div id="stat-net-rx" class="stat-value">– Mbps</div>
+          <div id="stat-net-tx" class="stat-sub">Upload: – Mbps</div>
         </div>
       </section>
     </main>
 
+    <!-- 4. EINSTELLUNGEN -->
     <main id="tab-settings" class="tab-panel">
       <section class="card">
         <div class="card-title">Anzeige</div>
@@ -69,6 +176,15 @@
           </select>
         </label>
         <label class="row">
+          <span>Position (Andocken)</span>
+          <select id="opt-dock">
+            <option value="right" selected>Rechts neben PC</option>
+            <option value="left">Links neben PC</option>
+            <option value="above">Über dem PC</option>
+            <option value="below">Unter dem PC</option>
+          </select>
+        </label>
+        <label class="row">
           <span>Bildqualität</span>
           <select id="opt-quality">
             <option value="55">Sparsam (Schnell)</option>
@@ -85,6 +201,10 @@
           <input id="opt-reconnect" type="checkbox" checked>
         </label>
         <div class="row">
+          <span>PC-Name</span>
+          <span id="pc-name" class="row-sub">Manu-PC</span>
+        </div>
+        <div class="row">
           <span>Latenz</span>
           <span id="diag-latency" class="mono">– ms</span>
         </div>
@@ -96,14 +216,16 @@
 
       <section class="card">
         <div class="card-title">Über die Software</div>
-        <div class="row"><span>Version</span><span class="row-sub">1.0.0 (CachyOS PWA)</span></div>
-        <div class="row"><span>HUD ein-/ausblenden</span><span class="row-sub">3× auf den Monitor tippen</span></div>
+        <div class="row"><span>Version</span><span class="row-sub">1.1.0 (CachyOS Hub)</span></div>
+        <div class="row"><span>HUD im Monitor</span><span class="row-sub">3× tippen zum Ein-/Ausblenden</span></div>
       </section>
     </main>
 
     <nav class="tab-bar">
-      <button class="tab-btn active" data-tab="home">Startseite</button>
-      <button class="tab-btn" data-tab="settings">Einstellungen</button>
+      <button class="tab-btn active" data-tab="home">Start</button>
+      <button class="tab-btn" data-tab="deck">Stream Deck</button>
+      <button class="tab-btn" data-tab="dashboard">Dashboard</button>
+      <button class="tab-btn" data-tab="settings">Optionen</button>
     </nav>
   </div>
 

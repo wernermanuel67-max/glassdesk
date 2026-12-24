@@ -21,6 +21,7 @@ pkg_check_modules(SDBUS REQUIRED IMPORTED_TARGET sdbus-c++)
 add_library(mss_core STATIC
     src/core/logger.cpp
     src/core/stream_session.cpp
+    src/core/system_monitor.cpp
     src/config/config.cpp
     src/network/protocol.cpp
     src/network/tls_context.cpp

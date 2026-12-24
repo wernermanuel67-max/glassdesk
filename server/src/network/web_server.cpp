@@ -220,8 +220,38 @@ void WebServer::handle_connection(int client_fd, const std::string& peer_ip) {
     std::istringstream iss(request);
     std::string method, path, version;
     iss >> method >> path >> version;
-    if (method != "GET") {
+    if (method != "GET" && method != "POST") {
         const std::string resp = "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
+
+    // REST API for Live PC-Dashboard (/api/stats) and Stream Deck (/api/action?id=...)
+    if (path == "/api/stats") {
+        const std::string body = callbacks_.on_stats_requested ? callbacks_.on_stats_requested() : "{}";
+        std::ostringstream oss;
+        oss << "HTTP/1.1 200 OK\r\n"
+            << "Content-Type: application/json; charset=utf-8\r\n"
+            << "Content-Length: " << body.size() << "\r\n"
+            << "Cache-Control: no-store\r\n"
+            << "Connection: close\r\n\r\n"
+            << body;
+        const std::string resp = oss.str();
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
+    if (path.rfind("/api/action?id=", 0) == 0) {
+        const std::string action_id = path.substr(15);
+        const bool ok = callbacks_.on_action_requested ? callbacks_.on_action_requested(action_id) : false;
+        const std::string body = std::string("{\"ok\":") + (ok ? "true" : "false") + "}";
+        std::ostringstream oss;
+        oss << "HTTP/1.1 " << (ok ? "200 OK" : "400 Bad Request") << "\r\n"
+            << "Content-Type: application/json; charset=utf-8\r\n"
+            << "Content-Length: " << body.size() << "\r\n"
+            << "Cache-Control: no-store\r\n"
+            << "Connection: close\r\n\r\n"
+            << body;
+        const std::string resp = oss.str();
         send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
         return;
     }

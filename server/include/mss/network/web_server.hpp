@@ -27,6 +27,8 @@ struct WebCallbacks {
     std::function<void(int quality)> on_quality_changed;
     std::function<void(const proto::InputEventMessage&)> on_input_event;
     std::function<void()> on_client_disconnected;
+    std::function<std::string()> on_stats_requested;
+    std::function<bool(const std::string& action_id)> on_action_requested;
 };
 
 // Lightweight HTTP/1.1 + RFC 6455 WebSocket server for the iPad Safari PWA client.

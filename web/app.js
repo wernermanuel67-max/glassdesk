@@ -20,59 +20,156 @@
 
   const optRes = $("opt-res");
   const optFps = $("opt-fps");
+  const optDock = $("opt-dock");
   const optQuality = $("opt-quality");
   const optReconnect = $("opt-reconnect");
 
-  pcHost.textContent = window.location.host;
+  const savedDock = localStorage.getItem("mss_dock") || "right";
+  if (optDock) optDock.value = savedDock;
+
+  function syncDockUI(pos) {
+    if (optDock) optDock.value = pos;
+    document.querySelectorAll(".dock-pill").forEach((b) => {
+      b.classList.toggle("active", b.dataset.dock === pos);
+    });
+  }
+  syncDockUI(savedDock);
+
+  function applyDockPosition(explicitPos) {
+    const pos = explicitPos || (optDock ? optDock.value : "right") || "right";
+    localStorage.setItem("mss_dock", pos);
+    syncDockUI(pos);
+    fetch(`/api/action?id=dock_${encodeURIComponent(pos)}`, { method: "POST" }).catch(() => {});
+  }
+
+  if (optDock) {
+    optDock.addEventListener("change", () => applyDockPosition(optDock.value));
+  }
+  document.querySelectorAll(".dock-pill").forEach((btn) => {
+    btn.addEventListener("click", () => applyDockPosition(btn.dataset.dock));
+  });
+
+  if (pcHost) pcHost.textContent = window.location.host;
 
   let ws = null;
   let userDisconnected = false;
   let reconnectTimer = null;
   let pingTimer = null;
+  let statsTimer = null;
   let wakeLock = null;
   let decoding = false;
-
-  async function requestWakeLock() {
-    if (!("wakeLock" in navigator)) return;
-    try {
-      wakeLock = await navigator.wakeLock.request("screen");
-    } catch (_) {
-    }
-  }
-
-  function releaseWakeLock() {
-    if (wakeLock) {
-      wakeLock.release().catch(() => {});
-      wakeLock = null;
-    }
-  }
-
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && ws && ws.readyState === WebSocket.OPEN) {
-      requestWakeLock();
-    }
-  });
   let pendingBlob = null;
   let framesThisSec = 0;
   let totalFrames = 0;
   let lastFpsTick = performance.now();
+  let activeTab = "home";
 
-  // Tabs
-  document.querySelectorAll(".tab-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
-      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-      btn.classList.add("active");
-      $("tab-" + btn.dataset.tab).classList.add("active");
-    });
+  async function requestWakeLock() {
+    if (!("wakeLock" in navigator)) return;
+    try { wakeLock = await navigator.wakeLock.request("screen"); } catch (_) {}
+  }
+
+  function releaseWakeLock() {
+    if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && (activeTab === "dashboard" || (ws && ws.readyState === WebSocket.OPEN))) {
+      requestWakeLock();
+    }
   });
 
-  // Theme toggle
+  function switchTab(tab) {
+    activeTab = tab;
+    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-" + tab));
+
+    if (tab === "dashboard" || tab === "deck") {
+      fetchStats();
+      startStatsPolling();
+      if (tab === "dashboard") requestWakeLock();
+    } else {
+      stopStatsPolling();
+    }
+  }
+
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+  document.querySelectorAll("[data-jump]").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.jump));
+  });
+
   $("theme-toggle").addEventListener("click", () => {
     const cur = document.documentElement.getAttribute("data-theme");
     document.documentElement.setAttribute("data-theme", cur === "dark" ? "light" : "dark");
   });
 
+  // Live Clock for Dashboard
+  function updateClock() {
+    const now = new Date();
+    const clk = $("dash-clock");
+    const dt = $("dash-date");
+    if (clk) clk.textContent = now.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+    if (dt) dt.textContent = now.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" });
+  }
+  updateClock();
+  setInterval(updateClock, 1000);
+
+  // Live PC-Dashboard & Stream Deck Telemetry
+  async function fetchStats() {
+    try {
+      const res = await fetch("/api/stats", { cache: "no-store" });
+      if (!res.ok) return;
+      const s = await res.json();
+
+      $("stat-cpu").textContent = `${s.cpu_percent.toFixed(0)}%`;
+      $("bar-cpu").style.width = `${Math.min(100, s.cpu_percent)}%`;
+      $("stat-cpu-temp").textContent = `${s.cpu_temp_c.toFixed(0)} °C`;
+
+      $("stat-gpu-name").textContent = s.gpu_name || "GPU";
+      $("stat-gpu").textContent = `${s.gpu_percent.toFixed(0)}%`;
+      $("bar-gpu").style.width = `${Math.min(100, s.gpu_percent)}%`;
+      $("stat-gpu-sub").textContent = `${s.gpu_temp_c.toFixed(0)} °C • ${s.gpu_vram_used_mb.toFixed(0)} / ${s.gpu_vram_total_mb.toFixed(0)} MB`;
+
+      $("stat-ram").textContent = `${s.ram_used_gb.toFixed(1)} GB`;
+      const ramPct = s.ram_total_gb > 0 ? (s.ram_used_gb / s.ram_total_gb) * 100 : 0;
+      $("bar-ram").style.width = `${Math.min(100, ramPct)}%`;
+      $("stat-ram-sub").textContent = `von ${s.ram_total_gb.toFixed(1)} GB (${ramPct.toFixed(0)}%)`;
+
+      $("stat-net-rx").textContent = `↓ ${s.net_rx_mbps.toFixed(1)} Mbps`;
+      $("stat-net-tx").textContent = `Upload: ↑ ${s.net_tx_mbps.toFixed(1)} Mbps`;
+
+      $("deck-media-title").textContent = s.media_title || "Keine Wiedergabe";
+      $("deck-vol-badge").textContent = s.volume_muted ? "🔇 Stumm" : `🔊 ${s.volume_percent}%`;
+      $("tile-vol-mute").classList.toggle("muted-on", !!s.volume_muted);
+      $("tile-mic-mute").classList.toggle("muted-on", !!s.mic_muted);
+    } catch (_) {
+    }
+  }
+
+  function startStatsPolling() {
+    stopStatsPolling();
+    statsTimer = setInterval(fetchStats, 1500);
+  }
+
+  function stopStatsPolling() {
+    clearInterval(statsTimer);
+    statsTimer = null;
+  }
+
+  // Stream Deck Actions
+  document.querySelectorAll(".deck-tile[data-action]").forEach((tile) => {
+    tile.addEventListener("click", async () => {
+      const id = tile.dataset.action;
+      try {
+        await fetch(`/api/action?id=${encodeURIComponent(id)}`, { method: "POST" });
+        setTimeout(fetchStats, 250);
+      } catch (_) {}
+    });
+  });
+
+  // Second Monitor WebSocket
   function setStatus(kind, text) {
     statusDot.className = "dot " + kind;
     statusText.textContent = text;
@@ -97,8 +194,7 @@
     monitorWaiting.classList.remove("hidden");
 
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const url = `${proto}//${window.location.host}/ws`;
-    ws = new WebSocket(url);
+    ws = new WebSocket(`${proto}//${window.location.host}/ws`);
     ws.binaryType = "arraybuffer";
 
     ws.onopen = () => {
@@ -114,17 +210,14 @@
     };
 
     ws.onmessage = (ev) => {
-      if (typeof ev.data === "string") {
-        handleControl(JSON.parse(ev.data));
-      } else {
-        handleBinaryFrame(ev.data);
-      }
+      if (typeof ev.data === "string") handleControl(JSON.parse(ev.data));
+      else handleBinaryFrame(ev.data);
     };
 
     ws.onclose = () => {
       stopPing();
       if (userDisconnected) {
-        setStatus("", "Getrennt");
+        setStatus("ok", "PC bereit");
         monitorView.classList.add("hidden");
         return;
       }
@@ -139,9 +232,7 @@
       }
     };
 
-    ws.onerror = () => {
-      setStatus("err", "WebSocket-Verbindungsfehler");
-    };
+    ws.onerror = () => setStatus("err", "WebSocket-Verbindungsfehler");
   }
 
   function disconnect() {
@@ -155,12 +246,12 @@
     }
     ws = null;
     monitorView.classList.add("hidden");
-    setStatus("", "Getrennt");
+    setStatus("ok", "PC bereit");
   }
 
   function handleControl(msg) {
     if (msg.type === "hello_ack") {
-      pcName.textContent = msg.server || "CachyOS PC";
+      if (pcName) pcName.textContent = msg.server || "Manu-PC";
       hudServer.textContent = msg.server || "Verbunden";
       setStatus("ok", `Verbunden mit ${msg.server || "PC"}`);
       monitorWaitingText.textContent = "Warte auf ersten Frame vom PC …";
@@ -179,14 +270,9 @@
     const view = new DataView(buffer);
     if (buffer.byteLength <= 12) return;
     if (view.getUint8(0) !== 0x4d || view.getUint8(1) !== 0x53 ||
-        view.getUint8(2) !== 0x53 || view.getUint8(3) !== 0x4a) {
-      return;
-    }
+        view.getUint8(2) !== 0x53 || view.getUint8(3) !== 0x4a) return;
     const blob = new Blob([new Uint8Array(buffer, 12)], { type: "image/jpeg" });
-    if (decoding) {
-      pendingBlob = blob;
-      return;
-    }
+    if (decoding) { pendingBlob = blob; return; }
     renderBlob(blob);
   }
 
@@ -194,14 +280,8 @@
     return new Promise((resolve, reject) => {
       const url = URL.createObjectURL(blob);
       const img = new Image();
-      img.onload = () => {
-        URL.revokeObjectURL(url);
-        resolve(img);
-      };
-      img.onerror = (err) => {
-        URL.revokeObjectURL(url);
-        reject(err);
-      };
+      img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+      img.onerror = (err) => { URL.revokeObjectURL(url); reject(err); };
       img.src = url;
     });
   }
@@ -211,26 +291,21 @@
     try {
       let drawable;
       if (typeof createImageBitmap === "function") {
-        try {
-          drawable = await createImageBitmap(blob);
-        } catch (_) {
-          drawable = await decodeViaImage(blob);
-        }
+        try { drawable = await createImageBitmap(blob); }
+        catch (_) { drawable = await decodeViaImage(blob); }
       } else {
         drawable = await decodeViaImage(blob);
       }
-
       if (canvas.width !== drawable.width || canvas.height !== drawable.height) {
         canvas.width = drawable.width;
         canvas.height = drawable.height;
       }
       ctx.drawImage(drawable, 0, 0);
-      if (typeof drawable.close === "function") {
-        drawable.close();
-      }
+      if (typeof drawable.close === "function") drawable.close();
 
       if (totalFrames === 0) {
         monitorWaiting.classList.add("hidden");
+        setTimeout(applyDockPosition, 600);
       }
       totalFrames++;
       framesThisSec++;
@@ -281,9 +356,7 @@
 
   function mapCoords(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
-    if (!canvas.width || !canvas.height || !rect.width || !rect.height) {
-      return { x: 0, y: 0 };
-    }
+    if (!canvas.width || !canvas.height || !rect.width || !rect.height) return { x: 0, y: 0 };
     const videoAspect = canvas.width / canvas.height;
     const rectAspect = rect.width / rect.height;
     let drawW = rect.width, drawH = rect.height, offX = 0, offY = 0;
@@ -294,9 +367,10 @@
       drawH = rect.width / videoAspect;
       offY = (rect.height - drawH) / 2;
     }
-    const x = Math.min(1, Math.max(0, (clientX - rect.left - offX) / drawW));
-    const y = Math.min(1, Math.max(0, (clientY - rect.top - offY) / drawH));
-    return { x, y };
+    return {
+      x: Math.min(1, Math.max(0, (clientX - rect.left - offX) / drawW)),
+      y: Math.min(1, Math.max(0, (clientY - rect.top - offY) / drawH)),
+    };
   }
 
   function sendInput(kind, x, y, btn = 1) {

@@ -9,6 +9,7 @@
 #include "mss/config/config.hpp"
 #include "mss/core/logger.hpp"
 #include "mss/core/stream_session.hpp"
+#include "mss/core/system_monitor.hpp"
 #include "mss/network/control_server.hpp"
 #include "mss/network/mdns_advertiser.hpp"
 #include "mss/network/web_server.hpp"
@@ -88,10 +89,17 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    // 2. iPad Safari PWA Web-Server (kein Mac / kein Xcode nötig!)
+    // 2. iPad Safari PWA Web-Server (Monitor + Stream Deck + Live PC-Dashboard)
+    mss::SystemMonitor sys_monitor;
     const auto web_root = resolve_web_root(cfg.web_root, argv[0]);
     mss::net::WebServer* web_ptr = nullptr;
     mss::net::WebCallbacks web_cbs;
+    web_cbs.on_stats_requested = [&]() {
+        return sys_monitor.snapshot_json();
+    };
+    web_cbs.on_action_requested = [](const std::string& action_id) {
+        return mss::SystemMonitor::execute_action(action_id);
+    };
     web_cbs.on_client_connected = [&](const mss::net::WebClientRequest& req) {
         std::ostringstream oss;
         oss << "iPad Web-App verbunden (" << req.peer_ip << ") -> "

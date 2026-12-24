@@ -1,0 +1,383 @@
+#include "mss/core/system_monitor.hpp"
+
+#include <sys/types.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
+#include <vector>
+
+#include "mss/core/logger.hpp"
+
+namespace mss {
+
+namespace {
+
+std::string run_capture(const char* cmd) {
+    FILE* pipe = ::popen(cmd, "r");
+    if (!pipe) return {};
+    std::string out;
+    char buf[256];
+    while (std::fgets(buf, sizeof(buf), pipe)) {
+        out += buf;
+    }
+    ::pclose(pipe);
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' ')) {
+        out.pop_back();
+    }
+    return out;
+}
+
+void spawn_detached(const std::vector<const char*>& args) {
+    if (args.empty()) return;
+    pid_t pid = ::fork();
+    if (pid == 0) {
+        ::setsid();
+        std::vector<char*> argv;
+        argv.reserve(args.size() + 1);
+        for (const char* a : args) argv.push_back(const_cast<char*>(a));
+        argv.push_back(nullptr);
+        ::execvp(argv[0], argv.data());
+        ::_exit(127);
+    }
+}
+
+std::string json_escape(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (char c : s) {
+        if (c == '"') out += "\\\"";
+        else if (c == '\\') out += "\\\\";
+        else if (c == '\n' || c == '\r' || c == '\t') out += ' ';
+        else if (static_cast<unsigned char>(c) >= 0x20) out += c;
+    }
+    return out;
+}
+
+}  // namespace
+
+SystemMonitor::SystemMonitor() {
+    prev_net_time_ = std::chrono::steady_clock::now();
+    (void)read_cpu_percent();
+    double rx = 0, tx = 0;
+    read_net_mbps(rx, tx);
+}
+
+double SystemMonitor::read_cpu_percent() {
+    std::ifstream f("/proc/stat");
+    std::string label;
+    uint64_t user = 0, nice = 0, sys = 0, idle = 0, iowait = 0, irq = 0, softirq = 0, steal = 0;
+    if (!(f >> label >> user >> nice >> sys >> idle >> iowait >> irq >> softirq >> steal)) {
+        return 0.0;
+    }
+    const uint64_t total = user + nice + sys + idle + iowait + irq + softirq + steal;
+    const uint64_t idle_all = idle + iowait;
+
+    double pct = 0.0;
+    if (prev_cpu_total_ > 0 && total > prev_cpu_total_) {
+        const double dt = static_cast<double>(total - prev_cpu_total_);
+        const double di = static_cast<double>(idle_all - prev_cpu_idle_);
+        pct = std::clamp((1.0 - di / dt) * 100.0, 0.0, 100.0);
+    }
+    prev_cpu_total_ = total;
+    prev_cpu_idle_ = idle_all;
+    return pct;
+}
+
+double SystemMonitor::read_cpu_temp_c() {
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator("/sys/class/hwmon", ec)) {
+        std::ifstream name_f(entry.path() / "name");
+        std::string name;
+        if (!std::getline(name_f, name)) continue;
+        if (name == "coretemp" || name == "k10temp" || name == "zenpower") {
+            std::ifstream temp_f(entry.path() / "temp1_input");
+            long milli_c = 0;
+            if (temp_f >> milli_c) {
+                return static_cast<double>(milli_c) / 1000.0;
+            }
+        }
+    }
+    return 0.0;
+}
+
+void SystemMonitor::read_ram_gb(double& used_gb, double& total_gb) {
+    std::ifstream f("/proc/meminfo");
+    std::string key;
+    uint64_t val_kb = 0;
+    std::string unit;
+    uint64_t total_kb = 0, avail_kb = 0;
+    while (f >> key >> val_kb) {
+        std::getline(f, unit);
+        if (key == "MemTotal:") total_kb = val_kb;
+        else if (key == "MemAvailable:") avail_kb = val_kb;
+    }
+    total_gb = static_cast<double>(total_kb) / (1024.0 * 1024.0);
+    used_gb = static_cast<double>(total_kb > avail_kb ? total_kb - avail_kb : 0) / (1024.0 * 1024.0);
+}
+
+void SystemMonitor::read_net_mbps(double& rx_mbps, double& tx_mbps) {
+    std::ifstream f("/proc/net/dev");
+    std::string line;
+    std::getline(f, line);
+    std::getline(f, line);
+    uint64_t rx_sum = 0, tx_sum = 0;
+    while (std::getline(f, line)) {
+        const auto colon = line.find(':');
+        if (colon == std::string::npos) continue;
+        std::string iface = line.substr(0, colon);
+        iface.erase(0, iface.find_first_not_of(" \t"));
+        if (iface == "lo") continue;
+        std::istringstream iss(line.substr(colon + 1));
+        uint64_t rx_b = 0, dummy = 0, tx_b = 0;
+        iss >> rx_b >> dummy >> dummy >> dummy >> dummy >> dummy >> dummy >> dummy >> tx_b;
+        rx_sum += rx_b;
+        tx_sum += tx_b;
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    const double dt = std::chrono::duration<double>(now - prev_net_time_).count();
+    if (prev_rx_bytes_ > 0 && dt > 0.1) {
+        rx_mbps = static_cast<double>(rx_sum >= prev_rx_bytes_ ? rx_sum - prev_rx_bytes_ : 0) * 8.0 / (dt * 1e6);
+        tx_mbps = static_cast<double>(tx_sum >= prev_tx_bytes_ ? tx_sum - prev_tx_bytes_ : 0) * 8.0 / (dt * 1e6);
+    }
+    prev_rx_bytes_ = rx_sum;
+    prev_tx_bytes_ = tx_sum;
+    prev_net_time_ = now;
+}
+
+void SystemMonitor::refresh_slow_probes() {
+    const auto now = std::chrono::steady_clock::now();
+    if (last_slow_probe_.time_since_epoch().count() != 0 &&
+        std::chrono::duration<double>(now - last_slow_probe_).count() < 1.5) {
+        return;
+    }
+    last_slow_probe_ = now;
+
+    // GPU telemetry via nvidia-smi
+    const std::string gpu_line = run_capture(
+        "nvidia-smi --query-gpu=name,temperature.gpu,utilization.gpu,memory.used,memory.total "
+        "--format=csv,noheader,nounits 2>/dev/null");
+    if (!gpu_line.empty()) {
+        std::vector<std::string> parts;
+        std::istringstream iss(gpu_line);
+        std::string item;
+        while (std::getline(iss, item, ',')) {
+            item.erase(0, item.find_first_not_of(" \t"));
+            parts.push_back(item);
+        }
+        if (parts.size() >= 5) {
+            cached_gpu_name_ = parts[0];
+            try {
+                cached_gpu_temp_c_ = std::stod(parts[1]);
+                cached_gpu_percent_ = std::stod(parts[2]);
+                cached_vram_used_ = std::stod(parts[3]);
+                cached_vram_total_ = std::stod(parts[4]);
+            } catch (...) {
+            }
+        }
+    }
+
+    // Audio volume & mute via WirePlumber
+    const std::string vol_line = run_capture("wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null");
+    if (vol_line.rfind("Volume:", 0) == 0) {
+        cached_vol_muted_ = (vol_line.find("[MUTED]") != std::string::npos);
+        try {
+            const double v = std::stod(vol_line.substr(7));
+            cached_vol_percent_ = static_cast<int>(std::clamp(v * 100.0 + 0.5, 0.0, 150.0));
+        } catch (...) {
+        }
+    }
+    const std::string mic_line = run_capture("wpctl get-volume @DEFAULT_AUDIO_SOURCE@ 2>/dev/null");
+    if (!mic_line.empty()) {
+        cached_mic_muted_ = (mic_line.find("[MUTED]") != std::string::npos);
+    }
+
+    // Current playing track (YouTube / Spotify / Firefox)
+    cached_media_title_ = run_capture("playerctl metadata --format '{{title}}' 2>/dev/null");
+    if (cached_media_title_.size() > 64) {
+        cached_media_title_.resize(64);
+        cached_media_title_ += "...";
+    }
+}
+
+SystemStats SystemMonitor::snapshot() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    refresh_slow_probes();
+
+    SystemStats s;
+    s.cpu_percent = read_cpu_percent();
+    s.cpu_temp_c = read_cpu_temp_c();
+    read_ram_gb(s.ram_used_gb, s.ram_total_gb);
+    read_net_mbps(s.net_rx_mbps, s.net_tx_mbps);
+
+    s.gpu_name = cached_gpu_name_;
+    s.gpu_percent = cached_gpu_percent_;
+    s.gpu_temp_c = cached_gpu_temp_c_;
+    s.gpu_vram_used_mb = cached_vram_used_;
+    s.gpu_vram_total_mb = cached_vram_total_;
+    s.volume_percent = cached_vol_percent_;
+    s.volume_muted = cached_vol_muted_;
+    s.mic_muted = cached_mic_muted_;
+    s.media_title = cached_media_title_;
+    return s;
+}
+
+std::string SystemMonitor::snapshot_json() {
+    const auto s = snapshot();
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1)
+        << "{"
+        << "\"cpu_percent\":" << s.cpu_percent << ","
+        << "\"cpu_temp_c\":" << s.cpu_temp_c << ","
+        << "\"ram_used_gb\":" << s.ram_used_gb << ","
+        << "\"ram_total_gb\":" << s.ram_total_gb << ","
+        << "\"gpu_name\":\"" << json_escape(s.gpu_name) << "\","
+        << "\"gpu_percent\":" << s.gpu_percent << ","
+        << "\"gpu_temp_c\":" << s.gpu_temp_c << ","
+        << "\"gpu_vram_used_mb\":" << s.gpu_vram_used_mb << ","
+        << "\"gpu_vram_total_mb\":" << s.gpu_vram_total_mb << ","
+        << "\"net_rx_mbps\":" << s.net_rx_mbps << ","
+        << "\"net_tx_mbps\":" << s.net_tx_mbps << ","
+        << "\"volume_percent\":" << s.volume_percent << ","
+        << "\"volume_muted\":" << (s.volume_muted ? "true" : "false") << ","
+        << "\"mic_muted\":" << (s.mic_muted ? "true" : "false") << ","
+        << "\"media_title\":\"" << json_escape(s.media_title) << "\""
+        << "}";
+    return oss.str();
+}
+
+bool SystemMonitor::execute_action(const std::string& action_id) {
+    Logger::log(LogLevel::Info, "StreamDeck", "Aktion ausgeführt: " + action_id);
+    if (action_id == "media_play_pause") {
+        spawn_detached({"playerctl", "play-pause"});
+        return true;
+    }
+    if (action_id == "media_next") {
+        spawn_detached({"playerctl", "next"});
+        return true;
+    }
+    if (action_id == "media_prev") {
+        spawn_detached({"playerctl", "previous"});
+        return true;
+    }
+    if (action_id == "vol_up") {
+        spawn_detached({"wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+"});
+        return true;
+    }
+    if (action_id == "vol_down") {
+        spawn_detached({"wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"});
+        return true;
+    }
+    if (action_id == "vol_mute") {
+        spawn_detached({"wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"});
+        return true;
+    }
+    if (action_id == "mic_mute") {
+        spawn_detached({"wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"});
+        return true;
+    }
+    if (action_id == "open_youtube") {
+        spawn_detached({"xdg-open", "https://www.youtube.com"});
+        return true;
+    }
+    if (action_id == "open_terminal") {
+        spawn_detached({"alacritty"});
+        return true;
+    }
+    if (action_id == "lock_screen") {
+        spawn_detached({"loginctl", "lock-session"});
+        return true;
+    }
+    if (action_id == "dock_left") return dock_virtual_monitor("left");
+    if (action_id == "dock_right") return dock_virtual_monitor("right");
+    if (action_id == "dock_above") return dock_virtual_monitor("above");
+    if (action_id == "dock_below") return dock_virtual_monitor("below");
+    return false;
+}
+
+bool SystemMonitor::dock_virtual_monitor(const std::string& position) {
+    std::string flag;
+    if (position == "left") flag = "--left-of";
+    else if (position == "right") flag = "--right-of";
+    else if (position == "above") flag = "--above";
+    else if (position == "below") flag = "--below";
+    else return false;
+
+    const std::string out = run_capture("gdctl show 2>/dev/null");
+    if (out.empty()) {
+        Logger::log(LogLevel::Warn, "DisplayDock", "gdctl show lieferte keine Ausgabe.");
+        return false;
+    }
+
+    // Parse physical primary monitor + virtual Meta-* monitor and their current modes
+    std::string primary_conn, primary_mode;
+    std::string virtual_conn, virtual_mode;
+    std::string cur_conn;
+    bool expecting_mode = false;
+
+    std::istringstream iss(out);
+    std::string line;
+    while (std::getline(iss, line)) {
+        if (line.find("Logical monitors:") != std::string::npos) break;
+
+        if (const auto pos = line.find("Monitor "); pos != std::string::npos) {
+            std::string rest = line.substr(pos + 8);
+            const auto sp = rest.find(' ');
+            cur_conn = (sp == std::string::npos) ? rest : rest.substr(0, sp);
+            expecting_mode = false;
+            if (cur_conn.rfind("Meta-", 0) == 0) {
+                virtual_conn = cur_conn;
+            } else if (primary_conn.empty()) {
+                primary_conn = cur_conn;
+            }
+        } else if (line.find("Current mode") != std::string::npos) {
+            expecting_mode = true;
+        } else if (expecting_mode && !cur_conn.empty()) {
+            // Line looks like: "│  │   └──1920x1080@179.998"
+            const auto x_pos = line.find('x');
+            const auto at_pos = line.find('@');
+            if (x_pos != std::string::npos && at_pos != std::string::npos && at_pos > x_pos) {
+                size_t start = x_pos;
+                while (start > 0 && std::isdigit(static_cast<unsigned char>(line[start - 1]))) --start;
+                size_t end = at_pos + 1;
+                while (end < line.size() && (std::isdigit(static_cast<unsigned char>(line[end])) || line[end] == '.')) ++end;
+                std::string mode = line.substr(start, end - start);
+                if (cur_conn == virtual_conn) virtual_mode = mode;
+                else if (cur_conn == primary_conn) primary_mode = mode;
+            }
+            expecting_mode = false;
+        }
+    }
+
+    if (primary_conn.empty() || virtual_conn.empty()) {
+        Logger::log(LogLevel::Warn, "DisplayDock", "Virtueller Monitor (Meta-*) ist aktuell nicht aktiv.");
+        return false;
+    }
+
+    std::vector<const char*> args = {"gdctl", "set", "-L", "--primary", "-M", primary_conn.c_str()};
+    if (!primary_mode.empty()) {
+        args.push_back("--mode");
+        args.push_back(primary_mode.c_str());
+    }
+    args.push_back("-L");
+    args.push_back(flag.c_str());
+    args.push_back(primary_conn.c_str());
+    args.push_back("-M");
+    args.push_back(virtual_conn.c_str());
+    if (!virtual_mode.empty()) {
+        args.push_back("--mode");
+        args.push_back(virtual_mode.c_str());
+    }
+
+    Logger::log(LogLevel::Info, "DisplayDock",
+                "Positioniere " + virtual_conn + " (" + flag + " " + primary_conn + ")");
+    spawn_detached(args);
+    return true;
+}
+
+}  // namespace mss
