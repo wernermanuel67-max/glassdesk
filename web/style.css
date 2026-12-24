@@ -68,8 +68,10 @@ html, body {
 .tab-panel {
   display: none;
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 14px 24px 108px;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px 24px 116px;
   max-width: 840px;
   width: 100%;
   margin: 0 auto;
@@ -79,6 +81,10 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.tab-panel > * {
+  flex-shrink: 0;
 }
 
 /* Unified Smoked Glass Surface */
