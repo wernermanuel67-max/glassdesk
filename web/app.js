@@ -23,6 +23,17 @@
   const optDock = $("opt-dock");
   const optQuality = $("opt-quality");
   const optReconnect = $("opt-reconnect");
+  const optAudio = $("opt-audio");
+  const hudAudioBtn = $("hud-audio-btn");
+  const deskView = $("desk-view");
+
+  if (optAudio) {
+    optAudio.checked = localStorage.getItem("mss_audio_beta") === "1";
+    optAudio.addEventListener("change", () => {
+      localStorage.setItem("mss_audio_beta", optAudio.checked ? "1" : "0");
+      if (!optAudio.checked) stopAudioStream();
+    });
+  }
 
   const savedDock = localStorage.getItem("mss_dock") || "right";
   if (optDock) optDock.value = savedDock;
@@ -114,10 +125,16 @@
   // Live Clock for Dashboard
   function updateClock() {
     const now = new Date();
+    const timeStr = now.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+    const dateStr = now.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" });
     const clk = $("dash-clock");
     const dt = $("dash-date");
-    if (clk) clk.textContent = now.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
-    if (dt) dt.textContent = now.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" });
+    if (clk) clk.textContent = timeStr;
+    if (dt) dt.textContent = dateStr;
+    const dclk = $("desk-clock");
+    const ddt = $("desk-date");
+    if (dclk) dclk.textContent = timeStr;
+    if (ddt) ddt.textContent = dateStr;
   }
   updateClock();
   setInterval(updateClock, 1000);
@@ -143,8 +160,15 @@
       $("bar-ram").style.width = `${Math.min(100, ramPct)}%`;
       $("stat-ram-sub").textContent = `von ${s.ram_total_gb.toFixed(1)} GB (${ramPct.toFixed(0)}%)`;
 
-      $("stat-net-rx").textContent = `↓ ${s.net_rx_mbps.toFixed(1)} Mbps`;
-      $("stat-net-tx").textContent = `Upload: ↑ ${s.net_tx_mbps.toFixed(1)} Mbps`;
+      $("stat-net-rx").textContent = `${s.net_rx_mbps.toFixed(1)} Mbps`;
+      $("stat-net-tx").textContent = `Upload: ${s.net_tx_mbps.toFixed(1)} Mbps`;
+
+      const dCpu = $("desk-cpu");
+      const dGpu = $("desk-gpu");
+      const dRam = $("desk-ram");
+      if (dCpu) dCpu.textContent = `CPU ${s.cpu_percent.toFixed(0)}% · ${s.cpu_temp_c.toFixed(0)}°C`;
+      if (dGpu) dGpu.textContent = `GPU ${s.gpu_percent.toFixed(0)}% · ${s.gpu_temp_c.toFixed(0)}°C`;
+      if (dRam) dRam.textContent = `RAM ${s.ram_used_gb.toFixed(1)} / ${s.ram_total_gb.toFixed(0)} GB`;
     } catch (_) {
     }
   }
@@ -204,24 +228,218 @@
       const cover = $("sp-cover");
       const ph = $("sp-cover-placeholder");
       const bg = $("sp-bg-blur");
+      const dCover = $("desk-cover");
+      const dPh = $("desk-cover-ph");
+      const dBg = $("desk-bg-blur");
+      const dTitle = $("desk-title");
+      const dArtist = $("desk-artist");
+      const dPlay = $("desk-play");
+
+      if (dTitle) dTitle.textContent = hasTrack ? m.title : "Keine Wiedergabe";
+      if (dArtist) dArtist.textContent = hasTrack ? (m.artist || m.player || "") : "Spotify / Medien";
+      if (dPlay) dPlay.innerHTML = playBtn.innerHTML;
+
       if (m.art_url && m.art_url !== lastArtUrl) {
         lastArtUrl = m.art_url;
         cover.src = m.art_url;
         cover.classList.remove("hidden");
         ph.classList.add("hidden");
         bg.style.backgroundImage = `url("${m.art_url}")`;
+        if (dCover) { dCover.src = m.art_url; dCover.classList.remove("hidden"); }
+        if (dPh) dPh.classList.add("hidden");
+        if (dBg) dBg.style.backgroundImage = `url("${m.art_url}")`;
       } else if (!m.art_url) {
         lastArtUrl = "";
         cover.classList.add("hidden");
         ph.classList.remove("hidden");
         bg.style.backgroundImage = "none";
+        if (dCover) dCover.classList.add("hidden");
+        if (dPh) dPh.classList.remove("hidden");
+        if (dBg) dBg.style.backgroundImage = "none";
+      }
+    } catch (_) {}
+  }
+
+  // App-Mixer (per-app PipeWire volume sliders)
+  let mixerSliding = false;
+  async function fetchMixer() {
+    if (mixerSliding) return;
+    const container = $("mixer-list");
+    if (!container) return;
+    try {
+      const res = await fetch("/api/mixer", { cache: "no-store" });
+      if (!res.ok) return;
+      const apps = await res.json();
+      if (!apps.length) {
+        container.innerHTML = '<div class="row"><span class="row-sub">Keine aktiven Audio-Apps</span></div>';
+        return;
+      }
+      container.innerHTML = "";
+      for (const app of apps) {
+        const row = document.createElement("div");
+        row.className = "mixer-row";
+
+        const nameEl = document.createElement("span");
+        nameEl.className = "mixer-name";
+        nameEl.textContent = app.name;
+
+        const muteBtn = document.createElement("button");
+        muteBtn.className = "sp-pill-btn" + (app.muted ? " muted-on" : "");
+        muteBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>';
+        muteBtn.addEventListener("click", async () => {
+          await fetch(`/api/mixer-mute?id=${app.id}`, { method: "POST" }).catch(() => {});
+          setTimeout(fetchMixer, 200);
+        });
+
+        const slider = document.createElement("input");
+        slider.type = "range";
+        slider.min = "0";
+        slider.max = "100";
+        slider.value = String(Math.min(100, app.volume));
+        slider.className = "sp-slider";
+
+        const valEl = document.createElement("span");
+        valEl.className = "mono sp-vol-label";
+        valEl.textContent = `${app.volume}%`;
+
+        slider.addEventListener("input", () => {
+          mixerSliding = true;
+          valEl.textContent = `${slider.value}%`;
+        });
+        slider.addEventListener("change", async () => {
+          mixerSliding = false;
+          await fetch(`/api/mixer-vol?id=${app.id}&val=${slider.value}`, { method: "POST" }).catch(() => {});
+          setTimeout(fetchMixer, 200);
+        });
+
+        row.append(nameEl, muteBtn, slider, valEl);
+        container.appendChild(row);
       }
     } catch (_) {}
   }
 
   function startMediaPolling() {
     stopStatsPolling();
-    statsTimer = setInterval(fetchMedia, 1000);
+    fetchMixer();
+    statsTimer = setInterval(() => {
+      fetchMedia();
+      fetchMixer();
+    }, 1500);
+  }
+
+  // Search & Play (Spotify / YouTube)
+  async function runSearch(target) {
+    const input = $("sp-search-input");
+    if (!input) return;
+    const q = input.value.trim();
+    if (!q) return;
+    await fetch(`/api/search?target=${encodeURIComponent(target)}&q=${encodeURIComponent(q)}`, { method: "POST" }).catch(() => {});
+    input.blur();
+    setTimeout(fetchMedia, 800);
+  }
+  const btnSearchSp = $("sp-search-spotify");
+  const btnSearchYt = $("sp-search-youtube");
+  const searchInput = $("sp-search-input");
+  if (btnSearchSp) btnSearchSp.addEventListener("click", () => runSearch("spotify"));
+  if (btnSearchYt) btnSearchYt.addEventListener("click", () => runSearch("youtube"));
+  if (searchInput) {
+    searchInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") runSearch("spotify");
+    });
+  }
+
+  // Standby / Desk Mode
+  let deskTimer = null;
+  function openDeskMode() {
+    if (!deskView) return;
+    deskView.classList.remove("hidden");
+    requestWakeLock();
+    fetchMedia();
+    fetchStats();
+    clearInterval(deskTimer);
+    deskTimer = setInterval(() => {
+      fetchMedia();
+      fetchStats();
+    }, 1500);
+  }
+  function closeDeskMode() {
+    if (!deskView) return;
+    deskView.classList.add("hidden");
+    clearInterval(deskTimer);
+    deskTimer = null;
+  }
+  const openDeskBtn = $("open-desk-btn");
+  const closeDeskBtn = $("desk-close-btn");
+  if (openDeskBtn) openDeskBtn.addEventListener("click", openDeskMode);
+  if (closeDeskBtn) closeDeskBtn.addEventListener("click", closeDeskMode);
+
+  // Experimental WebAudio PCM Stream (/ws-audio)
+  let audioWs = null;
+  let audioCtx = null;
+  let nextAudioTime = 0;
+
+  function startAudioStream() {
+    stopAudioStream();
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    audioCtx = new AudioCtx({ sampleRate: 48000 });
+    audioCtx.resume().catch(() => {});
+    nextAudioTime = audioCtx.currentTime + 0.04;
+
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    audioWs = new WebSocket(`${proto}//${window.location.host}/ws-audio`);
+    audioWs.binaryType = "arraybuffer";
+
+    audioWs.onopen = () => {
+      if (hudAudioBtn) hudAudioBtn.textContent = "Audio: An";
+    };
+    audioWs.onmessage = (ev) => {
+      if (!audioCtx || !(ev.data instanceof ArrayBuffer)) return;
+      const int16 = new Int16Array(ev.data);
+      const frames = int16.length / 2;
+      if (frames <= 0) return;
+
+      const buf = audioCtx.createBuffer(2, frames, 48000);
+      const ch0 = buf.getChannelData(0);
+      const ch1 = buf.getChannelData(1);
+      for (let i = 0; i < frames; i++) {
+        ch0[i] = int16[i * 2] / 32768.0;
+        ch1[i] = int16[i * 2 + 1] / 32768.0;
+      }
+
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      src.connect(audioCtx.destination);
+
+      const now = audioCtx.currentTime;
+      if (nextAudioTime < now || nextAudioTime - now > 0.15) {
+        nextAudioTime = now + 0.03;
+      }
+      src.start(nextAudioTime);
+      nextAudioTime += buf.duration;
+    };
+    audioWs.onclose = () => {
+      if (hudAudioBtn) hudAudioBtn.textContent = "Audio: Aus";
+    };
+  }
+
+  function stopAudioStream() {
+    if (audioWs) {
+      try { audioWs.close(); } catch (_) {}
+      audioWs = null;
+    }
+    if (audioCtx) {
+      audioCtx.close().catch(() => {});
+      audioCtx = null;
+    }
+    if (hudAudioBtn) hudAudioBtn.textContent = "Audio: Aus";
+  }
+
+  if (hudAudioBtn) {
+    hudAudioBtn.addEventListener("click", () => {
+      if (audioWs) stopAudioStream();
+      else startAudioStream();
+    });
   }
 
   function startStatsPolling() {
@@ -344,6 +562,7 @@
     userDisconnected = true;
     clearTimeout(reconnectTimer);
     stopPing();
+    stopAudioStream();
     releaseWakeLock();
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: "disconnect" }));
@@ -363,6 +582,11 @@
       monitorView.classList.remove("hidden");
       hudBar.classList.remove("hidden");
       requestWakeLock();
+      if (hudAudioBtn) {
+        const audioBeta = optAudio && optAudio.checked;
+        hudAudioBtn.classList.toggle("hidden", !audioBeta);
+        if (audioBeta) startAudioStream();
+      }
     } else if (msg.type === "pong") {
       const rtt = Math.max(0, performance.now() - Number(msg.t));
       const label = `${rtt.toFixed(1)} ms`;

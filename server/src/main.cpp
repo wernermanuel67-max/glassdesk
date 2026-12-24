@@ -100,6 +100,9 @@ int main(int argc, char* argv[]) {
     web_cbs.on_media_requested = [&]() {
         return sys_monitor.media_json();
     };
+    web_cbs.on_mixer_requested = [&]() {
+        return sys_monitor.mixer_json();
+    };
     web_cbs.on_cover_path_requested = [&]() {
         return sys_monitor.current_local_cover_path();
     };
@@ -108,6 +111,15 @@ int main(int argc, char* argv[]) {
     };
     web_cbs.on_volume_requested = [](int pct) {
         return mss::SystemMonitor::set_volume_percent(pct);
+    };
+    web_cbs.on_app_volume_requested = [](uint32_t id, int pct) {
+        return mss::SystemMonitor::set_app_volume(id, pct);
+    };
+    web_cbs.on_app_mute_requested = [](uint32_t id) {
+        return mss::SystemMonitor::toggle_app_mute(id);
+    };
+    web_cbs.on_search_requested = [](const std::string& target, const std::string& query) {
+        return mss::SystemMonitor::search_and_play(target, query);
     };
     web_cbs.on_action_requested = [](const std::string& action_id) {
         return mss::SystemMonitor::execute_action(action_id);

@@ -7,8 +7,10 @@
 #include <openssl/evp.h>
 #include <openssl/sha.h>
 #include <poll.h>
+#include <signal.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -48,6 +50,45 @@ std::string trim(std::string s) {
 std::string to_lower(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return s;
+}
+
+std::string url_decode(const std::string& in) {
+    std::string out;
+    out.reserve(in.size());
+    for (size_t i = 0; i < in.size(); ++i) {
+        if (in[i] == '+') {
+            out += ' ';
+        } else if (in[i] == '%' && i + 2 < in.size()) {
+            const std::string hex = in.substr(i + 1, 2);
+            try {
+                out += static_cast<char>(std::stoi(hex, nullptr, 16));
+                i += 2;
+            } catch (...) {
+                out += in[i];
+            }
+        } else {
+            out += in[i];
+        }
+    }
+    return out;
+}
+
+std::string query_param(const std::string& path, const std::string& key) {
+    const auto qpos = path.find('?');
+    if (qpos == std::string::npos) return {};
+    const std::string qs = path.substr(qpos + 1);
+    const std::string prefix = key + "=";
+    size_t start = 0;
+    while (start < qs.size()) {
+        const auto amp = qs.find('&', start);
+        const std::string part = (amp == std::string::npos) ? qs.substr(start) : qs.substr(start, amp - start);
+        if (part.rfind(prefix, 0) == 0) {
+            return url_decode(part.substr(prefix.size()));
+        }
+        if (amp == std::string::npos) break;
+        start = amp + 1;
+    }
+    return {};
 }
 
 std::string mime_type_for(const std::filesystem::path& p) {
@@ -297,6 +338,54 @@ void WebServer::handle_connection(int client_fd, const std::string& peer_ip) {
         send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
         return;
     }
+    if (path == "/api/mixer") {
+        const std::string body = callbacks_.on_mixer_requested ? callbacks_.on_mixer_requested() : "[]";
+        std::ostringstream oss;
+        oss << "HTTP/1.1 200 OK\r\n"
+            << "Content-Type: application/json; charset=utf-8\r\n"
+            << "Content-Length: " << body.size() << "\r\n"
+            << "Cache-Control: no-store\r\n"
+            << "Connection: close\r\n\r\n"
+            << body;
+        const std::string resp = oss.str();
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
+    if (path.rfind("/api/mixer-vol?", 0) == 0) {
+        bool ok = false;
+        try {
+            const uint32_t id = static_cast<uint32_t>(std::stoul(query_param(path, "id")));
+            const int val = std::stoi(query_param(path, "val"));
+            ok = callbacks_.on_app_volume_requested ? callbacks_.on_app_volume_requested(id, val) : false;
+        } catch (...) {}
+        const std::string body = std::string("{\"ok\":") + (ok ? "true" : "false") + "}";
+        const std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                                 std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
+    if (path.rfind("/api/mixer-mute?", 0) == 0) {
+        bool ok = false;
+        try {
+            const uint32_t id = static_cast<uint32_t>(std::stoul(query_param(path, "id")));
+            ok = callbacks_.on_app_mute_requested ? callbacks_.on_app_mute_requested(id) : false;
+        } catch (...) {}
+        const std::string body = std::string("{\"ok\":") + (ok ? "true" : "false") + "}";
+        const std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                                 std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
+    if (path.rfind("/api/search?", 0) == 0) {
+        const std::string target = query_param(path, "target");
+        const std::string q = query_param(path, "q");
+        const bool ok = callbacks_.on_search_requested ? callbacks_.on_search_requested(target, q) : false;
+        const std::string body = std::string("{\"ok\":") + (ok ? "true" : "false") + "}";
+        const std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                                 std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
     if (path.rfind("/api/action?id=", 0) == 0) {
         const std::string action_id = path.substr(15);
         const bool ok = callbacks_.on_action_requested ? callbacks_.on_action_requested(action_id) : false;
@@ -328,7 +417,7 @@ void WebServer::handle_connection(int client_fd, const std::string& peer_ip) {
         if (k == "sec-websocket-key") ws_key = v;
     }
 
-    if (is_ws_upgrade && !ws_key.empty() && path == "/ws") {
+    if (is_ws_upgrade && !ws_key.empty() && (path == "/ws" || path == "/ws-audio")) {
         const std::string accept_key = compute_ws_accept(ws_key);
         const std::string resp =
             "HTTP/1.1 101 Switching Protocols\r\n"
@@ -338,7 +427,11 @@ void WebServer::handle_connection(int client_fd, const std::string& peer_ip) {
         if (!send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size())) {
             return;
         }
-        handle_websocket(client_fd, peer_ip);
+        if (path == "/ws-audio") {
+            handle_audio_websocket(client_fd, peer_ip);
+        } else {
+            handle_websocket(client_fd, peer_ip);
+        }
         return;
     }
 
@@ -451,6 +544,87 @@ void WebServer::handle_websocket(int client_fd, const std::string& peer_ip) {
         callbacks_.on_client_disconnected();
     }
     Logger::log(LogLevel::Info, "WebServer", "WebSocket getrennt: " + peer_ip);
+}
+
+void WebServer::handle_audio_websocket(int client_fd, const std::string& peer_ip) {
+    Logger::log(LogLevel::Info, "AudioStream", "Experimenteller Audio-Stream gestartet für " + peer_ip);
+
+    int pipe_fds[2]{-1, -1};
+    if (::pipe(pipe_fds) != 0) {
+        Logger::log(LogLevel::Error, "AudioStream", "pipe() fehlgeschlagen.");
+        return;
+    }
+
+    const pid_t pid = ::fork();
+    if (pid < 0) {
+        ::close(pipe_fds[0]);
+        ::close(pipe_fds[1]);
+        return;
+    }
+    if (pid == 0) {
+        ::close(pipe_fds[0]);
+        ::dup2(pipe_fds[1], STDOUT_FILENO);
+        ::close(pipe_fds[1]);
+        ::execlp("parec", "parec",
+                 "--format=s16le",
+                 "--rate=48000",
+                 "--channels=2",
+                 "--latency-msec=20",
+                 "--device=@DEFAULT_MONITOR@",
+                 static_cast<char*>(nullptr));
+        ::_exit(127);
+    }
+
+    ::close(pipe_fds[1]);
+    // 20 ms of 48kHz stereo 16-bit PCM = 960 * 4 = 3840 bytes
+    constexpr size_t kChunkBytes = 3840;
+    std::vector<uint8_t> pcm(kChunkBytes);
+
+    while (running_.load()) {
+        // Check if client closed WebSocket
+        pollfd pfds[2] = {
+            {.fd = pipe_fds[0], .events = POLLIN, .revents = 0},
+            {.fd = client_fd, .events = POLLIN, .revents = 0},
+        };
+        const int rc = ::poll(pfds, 2, 100);
+        if (rc < 0) break;
+        if (rc == 0) continue;
+
+        if (pfds[1].revents & (POLLHUP | POLLERR | POLLNVAL)) break;
+        if (pfds[1].revents & POLLIN) {
+            uint8_t sink[64];
+            const ssize_t cn = ::recv(client_fd, sink, sizeof(sink), MSG_DONTWAIT);
+            if (cn <= 0) break;
+        }
+
+        if (pfds[0].revents & POLLIN) {
+            size_t got = 0;
+            while (got < kChunkBytes && running_.load()) {
+                const ssize_t n = ::read(pipe_fds[0], pcm.data() + got, kChunkBytes - got);
+                if (n <= 0) break;
+                got += static_cast<size_t>(n);
+            }
+            if (got < kChunkBytes) break;
+
+            // Send directly as binary WebSocket frame (single thread owns client_fd)
+            uint8_t hdr[4] = {
+                0x82,  // FIN + Binary
+                126,
+                static_cast<uint8_t>((got >> 8) & 0xFF),
+                static_cast<uint8_t>(got & 0xFF),
+            };
+            if (!send_all(client_fd, hdr, sizeof(hdr)) || !send_all(client_fd, pcm.data(), got)) {
+                break;
+            }
+        }
+        if (pfds[0].revents & (POLLHUP | POLLERR)) break;
+    }
+
+    ::close(pipe_fds[0]);
+    ::kill(pid, SIGTERM);
+    int status = 0;
+    ::waitpid(pid, &status, 0);
+    Logger::log(LogLevel::Info, "AudioStream", "Audio-Stream beendet für " + peer_ip);
 }
 
 void WebServer::handle_ws_text(int client_fd, const std::string& peer_ip, const std::string& text,

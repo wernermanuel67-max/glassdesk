@@ -29,9 +29,13 @@ struct WebCallbacks {
     std::function<void()> on_client_disconnected;
     std::function<std::string()> on_stats_requested;
     std::function<std::string()> on_media_requested;
+    std::function<std::string()> on_mixer_requested;
     std::function<std::string()> on_cover_path_requested;
     std::function<bool(double seconds)> on_seek_requested;
     std::function<bool(int percent)> on_volume_requested;
+    std::function<bool(uint32_t id, int percent)> on_app_volume_requested;
+    std::function<bool(uint32_t id)> on_app_mute_requested;
+    std::function<bool(const std::string& target, const std::string& query)> on_search_requested;
     std::function<bool(const std::string& action_id)> on_action_requested;
 };
 
@@ -59,6 +63,7 @@ private:
     void handle_connection(int client_fd, const std::string& peer_ip);
     void serve_http_file(int client_fd, const std::string& req_path);
     void handle_websocket(int client_fd, const std::string& peer_ip);
+    void handle_audio_websocket(int client_fd, const std::string& peer_ip);
     void handle_ws_text(int client_fd, const std::string& peer_ip, const std::string& text, bool& session_started);
 
     bool send_ws_frame(int fd, uint8_t opcode, const uint8_t* data, size_t len);

@@ -54,6 +54,12 @@ public:
     std::string media_json();
     std::string current_local_cover_path();
 
+    // App-Mixer (PipeWire / PulseAudio sink-inputs) & Spotify/YouTube search
+    std::string mixer_json();
+    static bool set_app_volume(uint32_t sink_input_id, int percent);
+    static bool toggle_app_mute(uint32_t sink_input_id);
+    static bool search_and_play(const std::string& target, const std::string& query);
+
     // Executes a safe allowlisted action on CachyOS Linux.
     static bool execute_action(const std::string& action_id);
     static bool set_media_position(double seconds);

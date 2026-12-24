@@ -437,6 +437,123 @@ std::string SystemMonitor::current_local_cover_path() {
     return cached_local_cover_;
 }
 
+std::string SystemMonitor::mixer_json() {
+    const std::string raw = run_capture("pactl list sink-inputs 2>/dev/null");
+    struct AppStream {
+        uint32_t id = 0;
+        std::string name;
+        int volume = 100;
+        bool muted = false;
+    };
+    std::vector<AppStream> apps;
+    AppStream cur;
+    bool in_block = false;
+
+    auto flush = [&]() {
+        if (in_block && cur.id > 0) {
+            if (cur.name.empty()) cur.name = "App #" + std::to_string(cur.id);
+            apps.push_back(cur);
+        }
+        cur = {};
+        in_block = false;
+    };
+
+    std::istringstream iss(raw);
+    std::string line;
+    while (std::getline(iss, line)) {
+        if (line.rfind("Sink Input #", 0) == 0) {
+            flush();
+            try {
+                cur.id = static_cast<uint32_t>(std::stoul(line.substr(12)));
+                in_block = true;
+            } catch (...) {}
+        } else if (in_block) {
+            if (const auto pos = line.find("Mute:"); pos != std::string::npos) {
+                cur.muted = (line.find("yes", pos) != std::string::npos);
+            } else if (const auto pos = line.find("Volume:"); pos != std::string::npos &&
+                       line.find("Base Volume:") == std::string::npos) {
+                const auto pct_pos = line.find('%', pos);
+                if (pct_pos != std::string::npos) {
+                    size_t start = pct_pos;
+                    while (start > 0 && std::isdigit(static_cast<unsigned char>(line[start - 1]))) --start;
+                    try {
+                        cur.volume = std::clamp(std::stoi(line.substr(start, pct_pos - start)), 0, 150);
+                    } catch (...) {}
+                }
+            } else if (const auto pos = line.find("application.name = \""); pos != std::string::npos) {
+                const auto s = pos + 20;
+                const auto e = line.find('"', s);
+                if (e != std::string::npos) {
+                    cur.name = line.substr(s, e - s);
+                }
+            }
+        }
+    }
+    flush();
+
+    std::ostringstream oss;
+    oss << "[";
+    for (size_t i = 0; i < apps.size(); ++i) {
+        if (i > 0) oss << ",";
+        oss << "{\"id\":" << apps[i].id
+            << ",\"name\":\"" << json_escape(apps[i].name) << "\""
+            << ",\"volume\":" << apps[i].volume
+            << ",\"muted\":" << (apps[i].muted ? "true" : "false") << "}";
+    }
+    oss << "]";
+    return oss.str();
+}
+
+bool SystemMonitor::set_app_volume(uint32_t sink_input_id, int percent) {
+    if (sink_input_id == 0) return false;
+    percent = std::clamp(percent, 0, 150);
+    const std::string id_s = std::to_string(sink_input_id);
+    const std::string vol_s = std::to_string(percent) + "%";
+    spawn_detached({"pactl", "set-sink-input-volume", id_s.c_str(), vol_s.c_str()});
+    return true;
+}
+
+bool SystemMonitor::toggle_app_mute(uint32_t sink_input_id) {
+    if (sink_input_id == 0) return false;
+    const std::string id_s = std::to_string(sink_input_id);
+    spawn_detached({"pactl", "set-sink-input-mute", id_s.c_str(), "toggle"});
+    return true;
+}
+
+bool SystemMonitor::search_and_play(const std::string& target, const std::string& query) {
+    if (query.empty() || query.size() > 256) return false;
+
+    // Direct Spotify URI / URL -> start playing immediately via MPRIS!
+    if (query.rfind("spotify:", 0) == 0 || query.rfind("https://open.spotify.com/", 0) == 0) {
+        Logger::log(LogLevel::Info, "Search", "Starte Spotify URI direkt: " + query);
+        spawn_detached({"playerctl", "-p", "spotify", "open", query.c_str()});
+        return true;
+    }
+
+    if (target == "youtube") {
+        std::string encoded;
+        for (unsigned char c : query) {
+            if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') encoded += static_cast<char>(c);
+            else if (c == ' ') encoded += '+';
+            else {
+                char hex[4];
+                std::snprintf(hex, sizeof(hex), "%%%02X", c);
+                encoded += hex;
+            }
+        }
+        const std::string url = "https://www.youtube.com/results?search_query=" + encoded;
+        Logger::log(LogLevel::Info, "Search", "YouTube Suche: " + query);
+        spawn_detached({"xdg-open", url.c_str()});
+        return true;
+    }
+
+    // Default: Spotify search URI (opens directly in Spotify desktop app)
+    const std::string uri = "spotify:search:" + query;
+    Logger::log(LogLevel::Info, "Search", "Spotify Suche: " + query);
+    spawn_detached({"xdg-open", uri.c_str()});
+    return true;
+}
+
 bool SystemMonitor::dock_virtual_monitor(const std::string& position) {
     std::string flag;
     if (position == "left") flag = "--left-of";
