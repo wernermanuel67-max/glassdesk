@@ -81,6 +81,22 @@ ConfigParseResult parse_cli_args(int argc, const char* const* argv) {
                 return {std::nullopt, "Ungültiger Wert für --name (1-64 Zeichen)"};
             }
             cfg.server_name = std::string(*val);
+        } else if (arg == "--no-tls") {
+            cfg.use_tls = false;
+        } else if (arg == "--no-mdns") {
+            cfg.use_mdns = false;
+        } else if (arg == "--cert-dir") {
+            auto val = require_value(arg);
+            if (!val || val->empty()) {
+                return {std::nullopt, "Fehlender Wert für --cert-dir"};
+            }
+            cfg.cert_dir = std::string(*val);
+        } else if (arg == "--mode") {
+            auto val = require_value(arg);
+            if (!val || (*val != "portal" && *val != "test")) {
+                return {std::nullopt, "Ungültiger Wert für --mode ('portal' oder 'test')"};
+            }
+            cfg.capture_mode = std::string(*val);
         } else if (arg == "--debug") {
             cfg.log_level = LogLevel::Debug;
         } else {
@@ -104,6 +120,10 @@ std::string format_cli_help(const char* program_name) {
         << "  --fps <Hz>          Ziel-FPS (Standard: 60)\n"
         << "  --bitrate <kbps>    Ziel-Bitrate in kbps (Standard: 8000)\n"
         << "  --name <Name>       Anzeigename des PCs (Standard: Manu-PC)\n"
+        << "  --mode <Modus>      'portal' (echter virtueller Monitor) oder 'test' (Testbild)\n"
+        << "  --no-tls            TLS deaktivieren (nur für lokales Debugging)\n"
+        << "  --no-mdns           mDNS/Bonjour-Ankündigung deaktivieren\n"
+        << "  --cert-dir <Pfad>   Ordner für TLS-Zertifikat/Key\n"
         << "  --debug             Ausführliche Debug-Logs aktivieren\n"
         << "  -h, --help          Diese Hilfe anzeigen\n";
     return oss.str();

@@ -226,6 +226,73 @@ std::optional<DisconnectMessage> decode_disconnect(std::span<const uint8_t> payl
     return DisconnectMessage{.reason_code = payload[0]};
 }
 
+std::vector<uint8_t> encode_input_event(const InputEventMessage& msg) {
+    std::vector<uint8_t> buf;
+    buf.reserve(10);
+    buf.push_back(static_cast<uint8_t>(msg.type));
+    buf.push_back(msg.button);
+    write_u16(buf, msg.x_norm);
+    write_u16(buf, msg.y_norm);
+    write_u16(buf, static_cast<uint16_t>(msg.scroll_dx));
+    write_u16(buf, static_cast<uint16_t>(msg.scroll_dy));
+    return buf;
+}
+
+std::optional<InputEventMessage> decode_input_event(std::span<const uint8_t> payload) {
+    if (payload.size() != 10) {
+        return std::nullopt;
+    }
+    if (payload[0] > static_cast<uint8_t>(InputEventType::Scroll)) {
+        return std::nullopt;
+    }
+    return InputEventMessage{
+        .type = static_cast<InputEventType>(payload[0]),
+        .button = payload[1],
+        .x_norm = read_u16(payload, 2),
+        .y_norm = read_u16(payload, 4),
+        .scroll_dx = static_cast<int16_t>(read_u16(payload, 6)),
+        .scroll_dy = static_cast<int16_t>(read_u16(payload, 8)),
+    };
+}
+
+std::array<uint8_t, kVideoHeaderSize> encode_video_header(const VideoPacketHeader& hdr) {
+    std::array<uint8_t, kVideoHeaderSize> out{};
+    std::memcpy(out.data(), kVideoMagic.data(), kVideoMagic.size());
+    out[4] = static_cast<uint8_t>((hdr.frame_id >> 24) & 0xFF);
+    out[5] = static_cast<uint8_t>((hdr.frame_id >> 16) & 0xFF);
+    out[6] = static_cast<uint8_t>((hdr.frame_id >> 8) & 0xFF);
+    out[7] = static_cast<uint8_t>(hdr.frame_id & 0xFF);
+    out[8] = static_cast<uint8_t>((hdr.packet_index >> 8) & 0xFF);
+    out[9] = static_cast<uint8_t>(hdr.packet_index & 0xFF);
+    out[10] = static_cast<uint8_t>((hdr.packet_count >> 8) & 0xFF);
+    out[11] = static_cast<uint8_t>(hdr.packet_count & 0xFF);
+    for (int i = 0; i < 8; ++i) {
+        out[12 + i] = static_cast<uint8_t>((hdr.pts_us >> (56 - i * 8)) & 0xFF);
+    }
+    out[20] = static_cast<uint8_t>((hdr.flags >> 8) & 0xFF);
+    out[21] = static_cast<uint8_t>(hdr.flags & 0xFF);
+    out[22] = static_cast<uint8_t>((hdr.payload_size >> 8) & 0xFF);
+    out[23] = static_cast<uint8_t>(hdr.payload_size & 0xFF);
+    return out;
+}
+
+std::optional<VideoPacketHeader> decode_video_header(std::span<const uint8_t> bytes) {
+    if (bytes.size() < kVideoHeaderSize) {
+        return std::nullopt;
+    }
+    if (std::memcmp(bytes.data(), kVideoMagic.data(), kVideoMagic.size()) != 0) {
+        return std::nullopt;
+    }
+    return VideoPacketHeader{
+        .frame_id = read_u32(bytes, 4),
+        .packet_index = read_u16(bytes, 8),
+        .packet_count = read_u16(bytes, 10),
+        .pts_us = read_u64(bytes, 12),
+        .flags = read_u16(bytes, 20),
+        .payload_size = read_u16(bytes, 22),
+    };
+}
+
 uint64_t steady_now_us() {
     const auto now = std::chrono::steady_clock::now().time_since_epoch();
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(now).count());

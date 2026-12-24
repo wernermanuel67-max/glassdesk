@@ -69,6 +69,36 @@ struct DisconnectMessage {
     uint8_t reason_code = 0;
 };
 
+enum class InputEventType : uint8_t {
+    PointerMove = 0,
+    PointerDown = 1,
+    PointerUp = 2,
+    Scroll = 3,
+};
+
+struct InputEventMessage {
+    InputEventType type = InputEventType::PointerMove;
+    uint8_t button = 1;       // 1=Left, 2=Right, 3=Middle
+    uint16_t x_norm = 0;      // 0..65535 normalized screen coordinate
+    uint16_t y_norm = 0;      // 0..65535 normalized screen coordinate
+    int16_t scroll_dx = 0;
+    int16_t scroll_dy = 0;
+};
+
+// UDP Video Packet Header (24 bytes, Big-Endian)
+inline constexpr std::array<uint8_t, 4> kVideoMagic = {'M', 'S', 'S', 'V'};
+inline constexpr size_t kVideoHeaderSize = 24;
+inline constexpr uint16_t kVideoFlagKeyframe = 0x0001;
+
+struct VideoPacketHeader {
+    uint32_t frame_id = 0;
+    uint16_t packet_index = 0;
+    uint16_t packet_count = 0;
+    uint64_t pts_us = 0;
+    uint16_t flags = 0;
+    uint16_t payload_size = 0;
+};
+
 // Frame header encoding/decoding
 std::array<uint8_t, kHeaderSize> encode_header(MessageType type, uint32_t payload_length, uint16_t flags = 0);
 std::optional<FrameHeader> decode_header(std::span<const uint8_t> bytes);
@@ -94,6 +124,12 @@ std::optional<ConfigUpdateMessage> decode_config_update(std::span<const uint8_t>
 
 std::vector<uint8_t> encode_disconnect(const DisconnectMessage& msg);
 std::optional<DisconnectMessage> decode_disconnect(std::span<const uint8_t> payload);
+
+std::vector<uint8_t> encode_input_event(const InputEventMessage& msg);
+std::optional<InputEventMessage> decode_input_event(std::span<const uint8_t> payload);
+
+std::array<uint8_t, kVideoHeaderSize> encode_video_header(const VideoPacketHeader& hdr);
+std::optional<VideoPacketHeader> decode_video_header(std::span<const uint8_t> bytes);
 
 uint64_t steady_now_us();
 

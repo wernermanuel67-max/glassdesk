@@ -3,11 +3,15 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <thread>
 
 #include "mss/config/config.hpp"
 #include "mss/network/protocol.hpp"
+#include "mss/network/tls_context.hpp"
+
+struct ssl_st;
 
 namespace mss::net {
 
@@ -24,6 +28,7 @@ struct ControlCallbacks {
     std::function<void(const ClientSessionInfo&)> on_client_connected;
     std::function<void(const proto::ConfigUpdateMessage&)> on_config_updated;
     std::function<void()> on_keyframe_requested;
+    std::function<void(const proto::InputEventMessage&)> on_input_event;
     std::function<void(uint8_t reason)> on_client_disconnected;
 };
 
@@ -35,22 +40,22 @@ public:
     ControlServer(const ControlServer&) = delete;
     ControlServer& operator=(const ControlServer&) = delete;
 
-    // Starts listening and spawns the background accept/session loop.
-    // Pass port=0 in config to bind an OS-assigned ephemeral port (useful for tests).
     bool start();
     void stop();
 
     bool is_running() const { return running_.load(); }
     uint16_t bound_port() const { return bound_port_.load(); }
+    std::string tls_fingerprint() const;
 
 private:
     void run_loop();
     void handle_client(int client_fd, const std::string& peer_ip);
-    bool read_exact(int fd, uint8_t* dst, size_t len);
-    bool write_all(int fd, const uint8_t* src, size_t len);
+    bool read_exact(int fd, ssl_st* ssl, uint8_t* dst, size_t len, uint32_t timeout_sec);
+    bool write_all(int fd, ssl_st* ssl, const uint8_t* src, size_t len);
 
     ServerConfig config_;
     ControlCallbacks callbacks_;
+    std::unique_ptr<TlsContext> tls_ctx_;
     int listen_fd_ = -1;
     std::atomic<bool> running_{false};
     std::atomic<uint16_t> bound_port_{0};

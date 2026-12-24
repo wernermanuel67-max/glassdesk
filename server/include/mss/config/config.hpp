@@ -20,6 +20,11 @@ struct ServerConfig {
     uint32_t bitrate_kbps = 8000;
 
     std::string server_name = "Manu-PC";
+    bool use_tls = true;
+    bool use_mdns = true;
+    std::string cert_dir;            // empty => default ~/.config/manu-second-screen
+    std::string capture_mode = "portal";  // "portal" (real virtual monitor) or "test" (animated test pattern)
+    uint32_t idle_timeout_sec = 15;
     LogLevel log_level = LogLevel::Info;
     bool show_help = false;
 };
