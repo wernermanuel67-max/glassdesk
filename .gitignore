@@ -1,0 +1,25 @@
+# Build directories
+build/
+server/build/
+cmake-build-*/
+
+# IDE / Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# Xcode user-specific files
+ipad/**/*.xcuserdata/
+ipad/**/DerivedData/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Certificates & local runtime config
+*.pem
+*.key
+*.crt
+*.p12
+local.env
