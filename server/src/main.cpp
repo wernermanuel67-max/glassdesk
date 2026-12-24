@@ -136,8 +136,21 @@ int main(int argc, char* argv[]) {
             << req.width << "x" << req.height << " @ " << req.fps << " FPS (Qualität " << req.quality << ")";
         mss::Logger::log(mss::LogLevel::Info, "Main", oss.str());
         session.start_web(req.width, req.height, req.fps, req.quality,
-                          [&web_ptr](uint16_t w, uint16_t h, const std::vector<uint8_t>& jpeg) {
-                              if (web_ptr) web_ptr->send_jpeg_frame(w, h, jpeg);
+                          [&web_ptr, last_cursor = false, last_top = false](uint16_t w, uint16_t h,
+                                                                            const std::vector<uint8_t>& jpeg,
+                                                                            bool cursor_present,
+                                                                            bool cursor_at_top) mutable {
+                              if (!web_ptr) return;
+                              if (cursor_present != last_cursor || cursor_at_top != last_top) {
+                                  const std::string ev =
+                                      std::string("{\"type\":\"cursor_state\",\"present\":") +
+                                      (cursor_present ? "true" : "false") + ",\"top\":" +
+                                      (cursor_at_top ? "true" : "false") + "}";
+                                  web_ptr->send_text_event(ev);
+                                  last_cursor = cursor_present;
+                                  last_top = cursor_at_top;
+                              }
+                              web_ptr->send_jpeg_frame(w, h, jpeg);
                           });
     };
     web_cbs.on_quality_changed = [&](int q) {

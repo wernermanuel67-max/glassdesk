@@ -59,6 +59,7 @@ public:
     // Sends a binary JPEG frame (12B header + JPEG payload) to the active WebSocket client.
     // Non-blocking / drops frame if another frame is currently being written (prevents latency buildup).
     void send_jpeg_frame(uint16_t width, uint16_t height, const std::vector<uint8_t>& jpeg_bytes);
+    void send_text_event(const std::string& json);
 
 private:
     void accept_loop();

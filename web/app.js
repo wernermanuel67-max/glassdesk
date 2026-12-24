@@ -38,6 +38,17 @@
   const savedDock = localStorage.getItem("mss_dock") || "right";
   if (optDock) optDock.value = savedDock;
 
+  // Restore saved resolution, FPS & quality across reloads
+  if (optRes && localStorage.getItem("mss_res")) optRes.value = localStorage.getItem("mss_res");
+  if (optFps && localStorage.getItem("mss_fps")) optFps.value = localStorage.getItem("mss_fps");
+  if (optQuality && localStorage.getItem("mss_quality")) optQuality.value = localStorage.getItem("mss_quality");
+  if (optRes) optRes.addEventListener("change", () => localStorage.setItem("mss_res", optRes.value));
+  if (optFps) optFps.addEventListener("change", () => localStorage.setItem("mss_fps", optFps.value));
+
+  // Block iPad Safari double-tap & pinch zoom globally
+  document.addEventListener("gesturestart", (e) => e.preventDefault(), { passive: false });
+  document.addEventListener("dblclick", (e) => e.preventDefault(), { passive: false });
+
   function syncDockUI(pos) {
     if (optDock) optDock.value = pos;
     document.querySelectorAll(".dock-pill").forEach((b) => {
@@ -404,17 +415,22 @@
   const hudSpotifyBtn = $("hud-spotify-btn");
   const hudSpotifyDrawer = $("hud-spotify-drawer");
   let drawerTimer = null;
+  function closeSpotifyDrawer() {
+    if (!hudSpotifyDrawer || hudSpotifyDrawer.classList.contains("hidden")) return;
+    hudSpotifyDrawer.classList.add("hidden");
+    clearInterval(drawerTimer);
+    drawerTimer = null;
+  }
   if (hudSpotifyBtn && hudSpotifyDrawer) {
     hudSpotifyBtn.addEventListener("click", () => {
       const opening = hudSpotifyDrawer.classList.contains("hidden");
-      hudSpotifyDrawer.classList.toggle("hidden", !opening);
       if (opening) {
+        hudSpotifyDrawer.classList.remove("hidden");
         fetchMedia();
         clearInterval(drawerTimer);
         drawerTimer = setInterval(fetchMedia, 1500);
       } else {
-        clearInterval(drawerTimer);
-        drawerTimer = null;
+        closeSpotifyDrawer();
       }
     });
   }
@@ -652,6 +668,19 @@
     setStatus("ok", "PC bereit");
   }
 
+  let hudHideTimer = null;
+  function showHudTemporarily(ms = 3500) {
+    hudBar.classList.remove("hidden");
+    clearTimeout(hudHideTimer);
+    if (ms > 0) {
+      hudHideTimer = setTimeout(() => {
+        if (!hudSpotifyDrawer || hudSpotifyDrawer.classList.contains("hidden")) {
+          hudBar.classList.add("hidden");
+        }
+      }, ms);
+    }
+  }
+
   function handleControl(msg) {
     if (msg.type === "hello_ack") {
       if (pcName) pcName.textContent = msg.server || "Manu-PC";
@@ -659,13 +688,26 @@
       setStatus("ok", `Verbunden mit ${msg.server || "PC"}`);
       monitorWaitingText.textContent = "Warte auf ersten Frame vom PC …";
       monitorView.classList.remove("hidden");
-      hudBar.classList.remove("hidden");
+      showHudTemporarily(4000);
       requestWakeLock();
       if (hudAudioBtn) {
         const audioBeta = optAudio && optAudio.checked;
         hudAudioBtn.classList.toggle("hidden", !audioBeta);
         if (audioBeta) startAudioStream();
       }
+    } else if (msg.type === "cursor_state") {
+      if (msg.present) {
+        closeSpotifyDrawer();
+      }
+      if (msg.top) {
+        // PC cursor is at top edge of 2nd screen -> show top bar!
+        showHudTemporarily(0);
+      } else {
+        // Cursor left top edge -> auto-hide after 2s
+        showHudTemporarily(2000);
+      }
+    } else if (msg.type === "cursor_entered") {
+      closeSpotifyDrawer();
     } else if (msg.type === "pong") {
       const rtt = Math.max(0, performance.now() - Number(msg.t));
       const label = `${rtt.toFixed(1)} ms`;
@@ -753,14 +795,21 @@
   }
 
   optQuality.addEventListener("change", () => {
+    localStorage.setItem("mss_quality", optQuality.value);
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: "quality", quality: Number(optQuality.value) }));
     }
   });
 
   connectBtn.addEventListener("click", connect);
-  $("hud-disconnect-btn").addEventListener("click", disconnect);
-  $("hud-hide-btn").addEventListener("click", () => hudBar.classList.add("hidden"));
+  $("hud-disconnect-btn").addEventListener("click", () => {
+    closeSpotifyDrawer();
+    disconnect();
+  });
+  $("hud-hide-btn").addEventListener("click", () => {
+    closeSpotifyDrawer();
+    hudBar.classList.add("hidden");
+  });
 
   function mapCoords(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
@@ -788,9 +837,27 @@
 
   let pointerActive = false;
   let tapTimes = [];
+  let longPressTimer = null;
+  let rightClicked = false;
+  let activePointers = new Map();
+  let lastTwoFingerY = null;
+
+  canvas.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
 
   canvas.addEventListener("pointerdown", (e) => {
     e.preventDefault();
+    closeSpotifyDrawer();
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (activePointers.size === 2) {
+      // Two-finger scroll mode
+      clearTimeout(longPressTimer);
+      pointerActive = false;
+      const pts = Array.from(activePointers.values());
+      lastTwoFingerY = (pts[0].y + pts[1].y) / 2;
+      return;
+    }
+
     const now = performance.now();
     tapTimes = tapTimes.filter((t) => now - t < 500);
     tapTimes.push(now);
@@ -799,23 +866,61 @@
       tapTimes = [];
       return;
     }
+
     pointerActive = true;
+    rightClicked = false;
     const { x, y } = mapCoords(e.clientX, e.clientY);
     sendInput("down", x, y, 1);
+
+    // Long-press (480 ms without moving) triggers right-click!
+    const startX = e.clientX, startY = e.clientY;
+    clearTimeout(longPressTimer);
+    longPressTimer = setTimeout(() => {
+      if (!pointerActive || activePointers.size !== 1) return;
+      const cur = activePointers.get(e.pointerId);
+      if (!cur || Math.hypot(cur.x - startX, cur.y - startY) > 12) return;
+      rightClicked = true;
+      sendInput("up", x, y, 1);
+      sendInput("down", x, y, 2);
+      setTimeout(() => sendInput("up", x, y, 2), 40);
+    }, 480);
   });
 
   canvas.addEventListener("pointermove", (e) => {
+    if (activePointers.has(e.pointerId)) {
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    if (activePointers.size === 2 && lastTwoFingerY !== null) {
+      e.preventDefault();
+      const pts = Array.from(activePointers.values());
+      const midY = (pts[0].y + pts[1].y) / 2;
+      const delta = midY - lastTwoFingerY;
+      if (Math.abs(delta) >= 18) {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "input", kind: "scroll", x: 0.5, y: 0.5, btn: 1, dx: 0, dy: delta > 0 ? -1 : 1 }));
+        }
+        lastTwoFingerY = midY;
+      }
+      return;
+    }
     if (!pointerActive && e.pointerType === "touch") return;
     e.preventDefault();
     const { x, y } = mapCoords(e.clientX, e.clientY);
     sendInput("move", x, y, 1);
   });
 
-  canvas.addEventListener("pointerup", (e) => {
+  function endPointer(e) {
+    activePointers.delete(e.pointerId);
+    if (activePointers.size < 2) lastTwoFingerY = null;
+    clearTimeout(longPressTimer);
     if (!pointerActive) return;
     e.preventDefault();
     pointerActive = false;
-    const { x, y } = mapCoords(e.clientX, e.clientY);
-    sendInput("up", x, y, 1);
-  });
+    if (!rightClicked) {
+      const { x, y } = mapCoords(e.clientX, e.clientY);
+      sendInput("up", x, y, 1);
+    }
+  }
+  canvas.addEventListener("pointerup", endPointer);
+  canvas.addEventListener("pointercancel", endPointer);
 })();

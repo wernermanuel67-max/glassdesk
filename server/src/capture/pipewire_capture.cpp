@@ -1,6 +1,7 @@
 #include "mss/capture/pipewire_capture.hpp"
 
 #include <pipewire/pipewire.h>
+#include <spa/buffer/meta.h>
 #include <spa/param/video/format-utils.h>
 #include <spa/pod/builder.h>
 #include <unistd.h>
@@ -222,15 +223,23 @@ void PipeWireCapture::handle_param_changed(uint32_t id, const void* param) {
     oss << "PipeWire Format ausgehandelt: " << actual_width_ << "x" << actual_height_;
     Logger::log(LogLevel::Info, "PipeWire", oss.str());
 
-    // Tell PipeWire we want CPU-mappable MemFd / MemPtr buffers (critical on NVIDIA Wayland)
+    // Tell PipeWire we want CPU-mappable MemFd / MemPtr buffers + Cursor metadata
     uint8_t buf_pod[512]{};
     spa_pod_builder b = SPA_POD_BUILDER_INIT(buf_pod, sizeof(buf_pod));
-    const spa_pod* params[1];
+    const spa_pod* params[2];
     params[0] = reinterpret_cast<const spa_pod*>(spa_pod_builder_add_object(
         &b,
         SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
         SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int((1 << SPA_DATA_MemFd) | (1 << SPA_DATA_MemPtr))));
-    pw_stream_update_params(stream_, params, 1);
+    params[1] = reinterpret_cast<const spa_pod*>(spa_pod_builder_add_object(
+        &b,
+        SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta,
+        SPA_PARAM_META_type, SPA_POD_Id(SPA_META_Cursor),
+        SPA_PARAM_META_size, SPA_POD_CHOICE_RANGE_Int(
+            static_cast<int32_t>(sizeof(spa_meta_cursor)),
+            static_cast<int32_t>(sizeof(spa_meta_cursor)),
+            static_cast<int32_t>(sizeof(spa_meta_cursor) + 64 * 64 * 4))));
+    pw_stream_update_params(stream_, params, 2);
 }
 
 void PipeWireCapture::handle_process() {
@@ -256,6 +265,13 @@ void PipeWireCapture::handle_process() {
             frame.stride = stride;
             frame.format = pixel_format_;
             frame.pts_us = proto::steady_now_us();
+
+            if (auto* mc = static_cast<spa_meta_cursor*>(
+                    spa_buffer_find_meta_data(buf, SPA_META_Cursor, sizeof(spa_meta_cursor)))) {
+                frame.cursor_present = spa_meta_cursor_is_valid(mc);
+                frame.cursor_at_top = frame.cursor_present && mc->position.y >= 0 && mc->position.y <= 56;
+            }
+
             // Zero-copy view directly into PipeWire's mapped buffer (saves ~8 MB memcpy per frame!)
             frame.external_ptr = static_cast<const uint8_t*>(d.data) + d.chunk->offset;
 

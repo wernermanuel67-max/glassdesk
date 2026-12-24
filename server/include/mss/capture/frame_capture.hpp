@@ -19,6 +19,8 @@ struct RawFrame {
     uint32_t stride = 0;
     PixelFormat format = PixelFormat::BGRA;
     uint64_t pts_us = 0;
+    bool cursor_present = false;
+    bool cursor_at_top = false;
     const uint8_t* external_ptr = nullptr;  // Zero-copy view when non-null (valid only during callback)
     std::vector<uint8_t> data;
 

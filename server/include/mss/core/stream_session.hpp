@@ -15,7 +15,8 @@
 
 namespace mss {
 
-using WebFrameSink = std::function<void(uint16_t width, uint16_t height, const std::vector<uint8_t>& jpeg)>;
+using WebFrameSink = std::function<void(uint16_t width, uint16_t height, const std::vector<uint8_t>& jpeg,
+                                        bool cursor_present, bool cursor_at_top)>;
 
 // Manages the full streaming pipeline for an active iPad connection (native UDP/H.264 OR Safari PWA/WebSocket):
 // VirtualDisplay -> FrameCapture -> Encoder -> Streamer + Input Injection.

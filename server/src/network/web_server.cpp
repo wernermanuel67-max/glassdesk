@@ -792,6 +792,29 @@ void WebServer::send_jpeg_frame(uint16_t width, uint16_t height, const std::vect
     frame_in_flight_.store(false);
 }
 
+void WebServer::send_text_event(const std::string& json) {
+    if (json.empty()) return;
+    int fd = -1;
+    {
+        std::lock_guard<std::mutex> lock(ws_send_mutex_);
+        fd = active_ws_fd_;
+        if (fd < 0) return;
+        uint8_t hdr[4]{};
+        size_t hdr_len = 0;
+        hdr[hdr_len++] = static_cast<uint8_t>(0x80 | 0x01);  // FIN + Text
+        if (json.size() < 126) {
+            hdr[hdr_len++] = static_cast<uint8_t>(json.size());
+        } else {
+            hdr[hdr_len++] = 126;
+            hdr[hdr_len++] = static_cast<uint8_t>((json.size() >> 8) & 0xFF);
+            hdr[hdr_len++] = static_cast<uint8_t>(json.size() & 0xFF);
+        }
+        if (send_all(fd, hdr, hdr_len)) {
+            send_all(fd, reinterpret_cast<const uint8_t*>(json.data()), json.size());
+        }
+    }
+}
+
 bool WebServer::send_ws_frame(int fd, uint8_t opcode, const uint8_t* data, size_t len) {
     std::lock_guard<std::mutex> lock(ws_send_mutex_);
     std::vector<uint8_t> hdr;

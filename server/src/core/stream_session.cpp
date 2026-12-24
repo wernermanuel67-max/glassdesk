@@ -98,7 +98,8 @@ bool StreamSession::start_web(uint16_t width, uint16_t height, uint16_t fps, int
         if (jpeg_encoder_ && frame.has_pixels() &&
             jpeg_encoder_->encode_view(frame.pixels(), frame.width, frame.height, frame.stride, frame.format,
                                        jpeg_buf)) {
-            sink(static_cast<uint16_t>(frame.width), static_cast<uint16_t>(frame.height), jpeg_buf);
+            sink(static_cast<uint16_t>(frame.width), static_cast<uint16_t>(frame.height), jpeg_buf,
+                 frame.cursor_present, frame.cursor_at_top);
         }
     };
 
