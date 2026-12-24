@@ -25,6 +25,22 @@ struct SystemStats {
     std::string media_title;
 };
 
+struct MediaState {
+    std::string player;
+    std::string title;
+    std::string artist;
+    std::string album;
+    std::string status = "Stopped";  // Playing, Paused, Stopped
+    std::string art_url;
+    double length_sec = 0.0;
+    double position_sec = 0.0;
+    bool shuffle = false;
+    std::string loop = "None";  // None, Track, Playlist
+    int volume_percent = 0;
+    bool volume_muted = false;
+    bool mic_muted = false;
+};
+
 class SystemMonitor {
 public:
     SystemMonitor();
@@ -33,8 +49,15 @@ public:
     SystemStats snapshot();
     std::string snapshot_json();
 
-    // Executes a safe allowlisted Stream Deck / Display positioning action on CachyOS Linux.
+    // Fast live Spotify/MPRIS HUD state + local cover file lookup.
+    MediaState media_snapshot();
+    std::string media_json();
+    std::string current_local_cover_path();
+
+    // Executes a safe allowlisted action on CachyOS Linux.
     static bool execute_action(const std::string& action_id);
+    static bool set_media_position(double seconds);
+    static bool set_volume_percent(int percent);
     static bool dock_virtual_monitor(const std::string& position);  // "left", "right", "above", "below"
 
 private:
@@ -61,6 +84,7 @@ private:
     bool cached_vol_muted_ = false;
     bool cached_mic_muted_ = false;
     std::string cached_media_title_;
+    std::string cached_local_cover_;
 };
 
 }  // namespace mss

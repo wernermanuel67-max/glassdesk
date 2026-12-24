@@ -252,17 +252,48 @@ std::string SystemMonitor::snapshot_json() {
 }
 
 bool SystemMonitor::execute_action(const std::string& action_id) {
-    Logger::log(LogLevel::Info, "StreamDeck", "Aktion ausgeführt: " + action_id);
-    if (action_id == "media_play_pause") {
-        spawn_detached({"playerctl", "play-pause"});
+    Logger::log(LogLevel::Info, "SpotifyHUD", "Aktion ausgeführt: " + action_id);
+    const std::string players = run_capture("playerctl -l 2>/dev/null");
+    const bool has_spotify = (players.find("spotify") != std::string::npos);
+
+    auto run_playerctl = [&](const char* cmd, const char* arg2 = nullptr) {
+        std::vector<const char*> args = {"playerctl"};
+        if (has_spotify) {
+            args.push_back("-p");
+            args.push_back("spotify");
+        }
+        args.push_back(cmd);
+        if (arg2) args.push_back(arg2);
+        spawn_detached(args);
+    };
+
+    if (action_id == "media_play_pause" || action_id == "spotify_play_pause") {
+        run_playerctl("play-pause");
         return true;
     }
-    if (action_id == "media_next") {
-        spawn_detached({"playerctl", "next"});
+    if (action_id == "media_next" || action_id == "spotify_next") {
+        run_playerctl("next");
         return true;
     }
-    if (action_id == "media_prev") {
-        spawn_detached({"playerctl", "previous"});
+    if (action_id == "media_prev" || action_id == "spotify_prev") {
+        run_playerctl("previous");
+        return true;
+    }
+    if (action_id == "spotify_shuffle") {
+        run_playerctl("shuffle", "Toggle");
+        return true;
+    }
+    if (action_id == "spotify_loop") {
+        const std::string cur = run_capture(
+            has_spotify ? "playerctl -p spotify loop 2>/dev/null" : "playerctl loop 2>/dev/null");
+        const char* next_loop = "Playlist";
+        if (cur == "Playlist") next_loop = "Track";
+        else if (cur == "Track") next_loop = "None";
+        run_playerctl("loop", next_loop);
+        return true;
+    }
+    if (action_id == "spotify_open") {
+        spawn_detached({"spotify"});
         return true;
     }
     if (action_id == "vol_up") {
@@ -298,6 +329,112 @@ bool SystemMonitor::execute_action(const std::string& action_id) {
     if (action_id == "dock_above") return dock_virtual_monitor("above");
     if (action_id == "dock_below") return dock_virtual_monitor("below");
     return false;
+}
+
+bool SystemMonitor::set_media_position(double seconds) {
+    if (seconds < 0.0 || seconds > 86400.0) return false;
+    const std::string players = run_capture("playerctl -l 2>/dev/null");
+    const bool has_spotify = (players.find("spotify") != std::string::npos);
+    const std::string pos_str = std::to_string(static_cast<long>(seconds));
+    if (has_spotify) {
+        spawn_detached({"playerctl", "-p", "spotify", "position", pos_str.c_str()});
+    } else {
+        spawn_detached({"playerctl", "position", pos_str.c_str()});
+    }
+    return true;
+}
+
+bool SystemMonitor::set_volume_percent(int percent) {
+    percent = std::clamp(percent, 0, 100);
+    const std::string val = std::to_string(percent) + "%";
+    spawn_detached({"wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", val.c_str()});
+    return true;
+}
+
+MediaState SystemMonitor::media_snapshot() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    MediaState m;
+
+    const std::string players = run_capture("playerctl -l 2>/dev/null");
+    const bool has_spotify = (players.find("spotify") != std::string::npos);
+    const std::string pflag = has_spotify ? "-p spotify " : "";
+
+    const std::string raw = run_capture(
+        ("playerctl " + pflag +
+         "metadata --format '{{playerName}}\t{{title}}\t{{artist}}\t{{album}}\t{{status}}\t{{mpris:artUrl}}\t{{mpris:length}}\t{{position}}\t{{shuffle}}\t{{loop}}' 2>/dev/null")
+            .c_str());
+
+    if (!raw.empty()) {
+        std::vector<std::string> fields;
+        size_t start = 0;
+        while (true) {
+            const auto tab = raw.find('\t', start);
+            if (tab == std::string::npos) {
+                fields.push_back(raw.substr(start));
+                break;
+            }
+            fields.push_back(raw.substr(start, tab - start));
+            start = tab + 1;
+        }
+        if (fields.size() >= 10) {
+            m.player = fields[0];
+            m.title = fields[1];
+            m.artist = fields[2];
+            m.album = fields[3];
+            m.status = fields[4];
+            m.art_url = fields[5];
+            try { m.length_sec = std::stod(fields[6]) / 1e6; } catch (...) {}
+            try { m.position_sec = std::stod(fields[7]) / 1e6; } catch (...) {}
+            m.shuffle = (fields[8] == "true" || fields[8] == "On" || fields[8] == "1");
+            m.loop = fields[9].empty() ? "None" : fields[9];
+
+            if (m.art_url.rfind("file://", 0) == 0) {
+                cached_local_cover_ = m.art_url.substr(7);
+                m.art_url = "/api/cover?t=" + std::to_string(std::hash<std::string>{}(cached_local_cover_));
+            }
+        }
+    }
+
+    const std::string vol_line = run_capture("wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null");
+    if (vol_line.rfind("Volume:", 0) == 0) {
+        m.volume_muted = (vol_line.find("[MUTED]") != std::string::npos);
+        try {
+            m.volume_percent = static_cast<int>(std::clamp(std::stod(vol_line.substr(7)) * 100.0 + 0.5, 0.0, 150.0));
+        } catch (...) {}
+    }
+    const std::string mic_line = run_capture("wpctl get-volume @DEFAULT_AUDIO_SOURCE@ 2>/dev/null");
+    if (!mic_line.empty()) {
+        m.mic_muted = (mic_line.find("[MUTED]") != std::string::npos);
+    }
+
+    return m;
+}
+
+std::string SystemMonitor::media_json() {
+    const auto m = media_snapshot();
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1)
+        << "{"
+        << "\"player\":\"" << json_escape(m.player) << "\","
+        << "\"title\":\"" << json_escape(m.title) << "\","
+        << "\"artist\":\"" << json_escape(m.artist) << "\","
+        << "\"album\":\"" << json_escape(m.album) << "\","
+        << "\"status\":\"" << json_escape(m.status) << "\","
+        << "\"art_url\":\"" << json_escape(m.art_url) << "\","
+        << "\"length_sec\":" << m.length_sec << ","
+        << "\"position_sec\":" << m.position_sec << ","
+        << "\"shuffle\":" << (m.shuffle ? "true" : "false") << ","
+        << "\"loop\":\"" << json_escape(m.loop) << "\","
+        << "\"volume_percent\":" << m.volume_percent << ","
+        << "\"volume_muted\":" << (m.volume_muted ? "true" : "false") << ","
+        << "\"mic_muted\":" << (m.mic_muted ? "true" : "false")
+        << "}";
+    return oss.str();
+}
+
+std::string SystemMonitor::current_local_cover_path() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return cached_local_cover_;
 }
 
 bool SystemMonitor::dock_virtual_monitor(const std::string& position) {

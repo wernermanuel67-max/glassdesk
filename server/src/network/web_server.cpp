@@ -240,6 +240,63 @@ void WebServer::handle_connection(int client_fd, const std::string& peer_ip) {
         send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
         return;
     }
+    if (path == "/api/media") {
+        const std::string body = callbacks_.on_media_requested ? callbacks_.on_media_requested() : "{}";
+        std::ostringstream oss;
+        oss << "HTTP/1.1 200 OK\r\n"
+            << "Content-Type: application/json; charset=utf-8\r\n"
+            << "Content-Length: " << body.size() << "\r\n"
+            << "Cache-Control: no-store\r\n"
+            << "Connection: close\r\n\r\n"
+            << body;
+        const std::string resp = oss.str();
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
+    if (path.rfind("/api/cover", 0) == 0) {
+        const std::string cover_path = callbacks_.on_cover_path_requested ? callbacks_.on_cover_path_requested() : "";
+        std::ifstream f(cover_path, std::ios::binary);
+        if (!cover_path.empty() && f) {
+            std::string img((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            std::ostringstream oss;
+            oss << "HTTP/1.1 200 OK\r\n"
+                << "Content-Type: image/png\r\n"
+                << "Content-Length: " << img.size() << "\r\n"
+                << "Cache-Control: no-cache\r\n"
+                << "Connection: close\r\n\r\n";
+            const std::string hdr = oss.str();
+            send_all(client_fd, reinterpret_cast<const uint8_t*>(hdr.data()), hdr.size());
+            send_all(client_fd, reinterpret_cast<const uint8_t*>(img.data()), img.size());
+        } else {
+            const std::string resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        }
+        return;
+    }
+    if (path.rfind("/api/seek?pos=", 0) == 0) {
+        bool ok = false;
+        try {
+            const double sec = std::stod(path.substr(14));
+            ok = callbacks_.on_seek_requested ? callbacks_.on_seek_requested(sec) : false;
+        } catch (...) {}
+        const std::string body = std::string("{\"ok\":") + (ok ? "true" : "false") + "}";
+        const std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                                 std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
+    if (path.rfind("/api/volume?val=", 0) == 0) {
+        bool ok = false;
+        try {
+            const int pct = std::stoi(path.substr(16));
+            ok = callbacks_.on_volume_requested ? callbacks_.on_volume_requested(pct) : false;
+        } catch (...) {}
+        const std::string body = std::string("{\"ok\":") + (ok ? "true" : "false") + "}";
+        const std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                                 std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
     if (path.rfind("/api/action?id=", 0) == 0) {
         const std::string action_id = path.substr(15);
         const bool ok = callbacks_.on_action_requested ? callbacks_.on_action_requested(action_id) : false;

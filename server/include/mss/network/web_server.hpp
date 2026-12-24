@@ -28,6 +28,10 @@ struct WebCallbacks {
     std::function<void(const proto::InputEventMessage&)> on_input_event;
     std::function<void()> on_client_disconnected;
     std::function<std::string()> on_stats_requested;
+    std::function<std::string()> on_media_requested;
+    std::function<std::string()> on_cover_path_requested;
+    std::function<bool(double seconds)> on_seek_requested;
+    std::function<bool(int percent)> on_volume_requested;
     std::function<bool(const std::string& action_id)> on_action_requested;
 };
 

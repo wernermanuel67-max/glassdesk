@@ -50,9 +50,9 @@
         </button>
 
         <button class="mode-card" data-jump="deck">
-          <span class="mode-icon">🎛️</span>
-          <span class="mode-title">Stream Deck</span>
-          <span class="mode-sub">Medien, Lautstärke, Mikro & Apps steuern</span>
+          <span class="mode-icon">🎵</span>
+          <span class="mode-title">Spotify HUD</span>
+          <span class="mode-sub">Cover, Play/Pause, Spulen, Shuffle & Lautstärke</span>
         </button>
 
         <button class="mode-card" data-jump="dashboard">
@@ -69,52 +69,52 @@
       </section>
     </main>
 
-    <!-- 2. STREAM DECK / MAKRO-PAD -->
+    <!-- 2. SPOTIFY HUD -->
     <main id="tab-deck" class="tab-panel">
-      <section class="card now-playing-card">
-        <div class="row">
-          <div>
-            <div class="row-sub">Aktuelle Wiedergabe</div>
-            <div id="deck-media-title" class="row-title">Keine Wiedergabe</div>
+      <section class="spotify-card">
+        <div id="sp-bg-blur" class="sp-bg-blur"></div>
+        <div class="sp-content">
+          <div class="sp-top-row">
+            <span id="sp-player-badge" class="sp-badge">Spotify</span>
+            <button id="sp-open-btn" class="sp-mini-btn" data-action="spotify_open">Spotify starten</button>
           </div>
-          <div id="deck-vol-badge" class="badge">🔊 –%</div>
+
+          <div class="sp-main">
+            <div class="sp-cover-wrap">
+              <img id="sp-cover" class="sp-cover hidden" alt="Album Cover">
+              <div id="sp-cover-placeholder" class="sp-cover-placeholder">🎵</div>
+            </div>
+
+            <div class="sp-meta">
+              <div id="sp-title" class="sp-title">Keine Wiedergabe</div>
+              <div id="sp-artist" class="sp-artist">Starte Spotify auf deinem PC</div>
+              <div id="sp-album" class="sp-album"></div>
+            </div>
+          </div>
+
+          <div class="sp-seek-wrap">
+            <input id="sp-seek" class="sp-slider" type="range" min="0" max="100" value="0" step="1">
+            <div class="sp-times">
+              <span id="sp-pos" class="mono">0:00</span>
+              <span id="sp-len" class="mono">0:00</span>
+            </div>
+          </div>
+
+          <div class="sp-controls">
+            <button id="sp-shuffle" class="sp-ctrl-btn" data-action="spotify_shuffle" title="Shuffle">🔀</button>
+            <button class="sp-ctrl-btn lg" data-action="spotify_prev" title="Zurück">⏮️</button>
+            <button id="sp-play" class="sp-play-btn" data-action="spotify_play_pause" title="Play / Pause">▶</button>
+            <button class="sp-ctrl-btn lg" data-action="spotify_next" title="Weiter">⏭️</button>
+            <button id="sp-loop" class="sp-ctrl-btn" data-action="spotify_loop" title="Wiederholen">🔁</button>
+          </div>
+
+          <div class="sp-bottom-row">
+            <button id="tile-vol-mute" class="sp-pill-btn" data-action="vol_mute">🔊</button>
+            <input id="sp-vol-slider" class="sp-slider vol" type="range" min="0" max="100" value="50" step="1">
+            <span id="sp-vol-text" class="mono sp-vol-label">50%</span>
+            <button id="tile-mic-mute" class="sp-pill-btn" data-action="mic_mute" title="Mikrofon stumm">🎙️</button>
+          </div>
         </div>
-      </section>
-
-      <section class="deck-grid">
-        <button class="deck-tile" data-action="media_prev">
-          <span class="deck-icon">⏮️</span><span>Zurück</span>
-        </button>
-        <button class="deck-tile primary" data-action="media_play_pause">
-          <span class="deck-icon">⏯️</span><span>Play / Pause</span>
-        </button>
-        <button class="deck-tile" data-action="media_next">
-          <span class="deck-icon">⏭️</span><span>Weiter</span>
-        </button>
-
-        <button class="deck-tile" data-action="vol_down">
-          <span class="deck-icon">🔉</span><span>Leiser</span>
-        </button>
-        <button class="deck-tile" id="tile-vol-mute" data-action="vol_mute">
-          <span class="deck-icon">🔇</span><span>Ton Stumm</span>
-        </button>
-        <button class="deck-tile" data-action="vol_up">
-          <span class="deck-icon">🔊</span><span>Lauter</span>
-        </button>
-
-        <button class="deck-tile" id="tile-mic-mute" data-action="mic_mute">
-          <span class="deck-icon">🎙️</span><span>Mikro Stumm</span>
-        </button>
-        <button class="deck-tile" data-action="open_youtube">
-          <span class="deck-icon">▶️</span><span>YouTube</span>
-        </button>
-        <button class="deck-tile" data-action="open_terminal">
-          <span class="deck-icon">💻</span><span>Terminal</span>
-        </button>
-
-        <button class="deck-tile danger" data-action="lock_screen">
-          <span class="deck-icon">🔒</span><span>PC Sperren</span>
-        </button>
       </section>
     </main>
 
@@ -223,7 +223,7 @@
 
     <nav class="tab-bar">
       <button class="tab-btn active" data-tab="home">Start</button>
-      <button class="tab-btn" data-tab="deck">Stream Deck</button>
+      <button class="tab-btn" data-tab="deck">Spotify</button>
       <button class="tab-btn" data-tab="dashboard">Dashboard</button>
       <button class="tab-btn" data-tab="settings">Optionen</button>
     </nav>

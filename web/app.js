@@ -84,12 +84,15 @@
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-" + tab));
 
-    if (tab === "dashboard" || tab === "deck") {
+    stopStatsPolling();
+    if (tab === "dashboard") {
       fetchStats();
       startStatsPolling();
-      if (tab === "dashboard") requestWakeLock();
-    } else {
-      stopStatsPolling();
+      requestWakeLock();
+    } else if (tab === "deck") {
+      fetchMedia();
+      startMediaPolling();
+      requestWakeLock();
     }
   }
 
@@ -139,13 +142,82 @@
 
       $("stat-net-rx").textContent = `↓ ${s.net_rx_mbps.toFixed(1)} Mbps`;
       $("stat-net-tx").textContent = `Upload: ↑ ${s.net_tx_mbps.toFixed(1)} Mbps`;
-
-      $("deck-media-title").textContent = s.media_title || "Keine Wiedergabe";
-      $("deck-vol-badge").textContent = s.volume_muted ? "🔇 Stumm" : `🔊 ${s.volume_percent}%`;
-      $("tile-vol-mute").classList.toggle("muted-on", !!s.volume_muted);
-      $("tile-mic-mute").classList.toggle("muted-on", !!s.mic_muted);
     } catch (_) {
     }
+  }
+
+  function formatTime(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${m}:${r < 10 ? "0" : ""}${r}`;
+  }
+
+  let isSeeking = false;
+  let isSlidingVol = false;
+  let lastArtUrl = "";
+
+  async function fetchMedia() {
+    try {
+      const res = await fetch("/api/media", { cache: "no-store" });
+      if (!res.ok) return;
+      const m = await res.json();
+
+      const hasTrack = !!(m.title && m.title.length > 0);
+      $("sp-player-badge").textContent = m.player ? m.player.toUpperCase() : "SPOTIFY";
+      $("sp-title").textContent = hasTrack ? m.title : "Keine Wiedergabe";
+      $("sp-artist").textContent = hasTrack ? (m.artist || m.player || "") : "Starte Spotify auf deinem PC";
+      $("sp-album").textContent = m.album || "";
+
+      const playBtn = $("sp-play");
+      playBtn.textContent = m.status === "Playing" ? "⏸" : "▶";
+
+      $("sp-shuffle").classList.toggle("active", !!m.shuffle);
+      const loopBtn = $("sp-loop");
+      loopBtn.classList.toggle("active", m.loop && m.loop !== "None");
+      loopBtn.textContent = m.loop === "Track" ? "🔂" : "🔁";
+
+      if (!isSeeking) {
+        const len = Math.max(0, Number(m.length_sec) || 0);
+        const pos = Math.min(len, Math.max(0, Number(m.position_sec) || 0));
+        const slider = $("sp-seek");
+        slider.max = Math.max(1, Math.floor(len));
+        slider.value = Math.floor(pos);
+        $("sp-pos").textContent = formatTime(pos);
+        $("sp-len").textContent = formatTime(len);
+      }
+
+      if (!isSlidingVol) {
+        $("sp-vol-slider").value = m.volume_percent || 0;
+        $("sp-vol-text").textContent = `${m.volume_percent || 0}%`;
+      }
+
+      const volMuteBtn = $("tile-vol-mute");
+      volMuteBtn.textContent = m.volume_muted ? "🔇" : "🔊";
+      volMuteBtn.classList.toggle("muted-on", !!m.volume_muted);
+      $("tile-mic-mute").classList.toggle("muted-on", !!m.mic_muted);
+
+      const cover = $("sp-cover");
+      const ph = $("sp-cover-placeholder");
+      const bg = $("sp-bg-blur");
+      if (m.art_url && m.art_url !== lastArtUrl) {
+        lastArtUrl = m.art_url;
+        cover.src = m.art_url;
+        cover.classList.remove("hidden");
+        ph.classList.add("hidden");
+        bg.style.backgroundImage = `url("${m.art_url}")`;
+      } else if (!m.art_url) {
+        lastArtUrl = "";
+        cover.classList.add("hidden");
+        ph.classList.remove("hidden");
+        bg.style.backgroundImage = "none";
+      }
+    } catch (_) {}
+  }
+
+  function startMediaPolling() {
+    stopStatsPolling();
+    statsTimer = setInterval(fetchMedia, 1000);
   }
 
   function startStatsPolling() {
@@ -158,13 +230,42 @@
     statsTimer = null;
   }
 
-  // Stream Deck Actions
-  document.querySelectorAll(".deck-tile[data-action]").forEach((tile) => {
-    tile.addEventListener("click", async () => {
-      const id = tile.dataset.action;
+  // Spotify HUD Seekbar & Volume Slider
+  const spSeek = $("sp-seek");
+  if (spSeek) {
+    spSeek.addEventListener("input", () => {
+      isSeeking = true;
+      $("sp-pos").textContent = formatTime(Number(spSeek.value));
+    });
+    spSeek.addEventListener("change", async () => {
+      const target = Number(spSeek.value);
+      isSeeking = false;
+      try { await fetch(`/api/seek?pos=${target}`, { method: "POST" }); } catch (_) {}
+      setTimeout(fetchMedia, 200);
+    });
+  }
+
+  const spVol = $("sp-vol-slider");
+  if (spVol) {
+    spVol.addEventListener("input", () => {
+      isSlidingVol = true;
+      $("sp-vol-text").textContent = `${spVol.value}%`;
+    });
+    spVol.addEventListener("change", async () => {
+      const val = Number(spVol.value);
+      isSlidingVol = false;
+      try { await fetch(`/api/volume?val=${val}`, { method: "POST" }); } catch (_) {}
+      setTimeout(fetchMedia, 200);
+    });
+  }
+
+  // Action buttons (Spotify HUD + Quick buttons)
+  document.querySelectorAll("[data-action]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.action;
       try {
         await fetch(`/api/action?id=${encodeURIComponent(id)}`, { method: "POST" });
-        setTimeout(fetchStats, 250);
+        setTimeout(() => (activeTab === "deck" ? fetchMedia() : fetchStats()), 250);
       } catch (_) {}
     });
   });
