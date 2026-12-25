@@ -647,7 +647,7 @@ bool SystemMonitor::search_and_play(const std::string& target, const std::string
     return true;
 }
 
-bool SystemMonitor::dock_virtual_monitor(const std::string& position, size_t slot_index) {
+bool SystemMonitor::dock_virtual_monitor(const std::string& position, size_t slot_index, const std::string& anchor) {
     auto pos_to_flag = [](const std::string& p) -> std::string {
         if (p == "left") return "--left-of";
         if (p == "right") return "--right-of";
@@ -658,11 +658,15 @@ bool SystemMonitor::dock_virtual_monitor(const std::string& position, size_t slo
     const std::string new_flag = pos_to_flag(position);
     if (new_flag.empty()) return false;
 
+    struct DockPref {
+        std::string pos = "right";
+        std::string anchor = "pc";  // "pc" or "ipad1"
+    };
     static std::mutex dock_mtx;
-    static std::map<size_t, std::string> slot_positions;
+    static std::map<size_t, DockPref> slot_prefs;
     {
         std::lock_guard<std::mutex> lock(dock_mtx);
-        slot_positions[slot_index] = position;
+        slot_prefs[slot_index] = DockPref{position, anchor.empty() ? "pc" : anchor};
     }
 
     const std::string out = run_capture("gdctl show 2>/dev/null");
@@ -733,14 +737,18 @@ bool SystemMonitor::dock_virtual_monitor(const std::string& position, size_t slo
     const char* default_sides[4] = {"right", "left", "above", "below"};
     std::lock_guard<std::mutex> lock(dock_mtx);
     for (size_t i = 0; i < virtual_mons.size(); ++i) {
-        std::string side = default_sides[i % 4];
-        if (const auto it = slot_positions.find(i); it != slot_positions.end()) {
-            side = it->second;
+        DockPref pref{default_sides[i % 4], "pc"};
+        if (const auto it = slot_prefs.find(i); it != slot_prefs.end()) {
+            pref = it->second;
         }
-        const std::string flag = pos_to_flag(side);
+        const std::string flag = pos_to_flag(pref.pos);
+        // Allow docking 2nd+ iPad relative to 1st iPad (Meta-0), e.g., iPad 1 below PC + iPad 2 right of iPad 1!
+        const std::string target_conn =
+            (pref.anchor == "ipad1" && i > 0) ? virtual_mons[0].conn : primary_mon.conn;
+
         str_args.push_back("-L");
         str_args.push_back(flag.empty() ? "--right-of" : flag);
-        str_args.push_back(primary_mon.conn);
+        str_args.push_back(target_conn);
         str_args.push_back("-M");
         str_args.push_back(virtual_mons[i].conn);
         if (!virtual_mons[i].mode.empty()) {
@@ -755,7 +763,7 @@ bool SystemMonitor::dock_virtual_monitor(const std::string& position, size_t slo
 
     Logger::log(LogLevel::Info, "DisplayDock",
                 "Positioniere " + std::to_string(virtual_mons.size()) + " virtuelle(n) Monitor(e) (Slot " +
-                    std::to_string(slot_index) + " -> " + position + ")");
+                    std::to_string(slot_index) + " -> " + position + " an " + anchor + ")");
     spawn_detached(c_args);
     return true;
 }

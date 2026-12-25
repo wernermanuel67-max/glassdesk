@@ -137,30 +137,41 @@
   }
   applyLanguage(initialLang);
 
-  function syncDockUI(pos) {
+  let savedAnchor = localStorage.getItem("mss_anchor") || "pc";
+
+  function syncDockUI(pos, anchor) {
     if (optDock) optDock.value = pos;
-    document.querySelectorAll(".dock-pill").forEach((b) => {
+    document.querySelectorAll(".dock-pill[data-dock]").forEach((b) => {
       b.classList.toggle("active", b.dataset.dock === pos);
     });
+    document.querySelectorAll(".dock-pill[data-anchor]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.anchor === anchor);
+    });
   }
-  syncDockUI(savedDock);
+  syncDockUI(savedDock, savedAnchor);
 
-  function applyDockPosition(explicitPos) {
+  function applyDockPosition(explicitPos, explicitAnchor) {
     const pos = explicitPos || (optDock ? optDock.value : "right") || "right";
+    const anchor = explicitAnchor || savedAnchor || "pc";
+    savedAnchor = anchor;
     localStorage.setItem("mss_dock", pos);
-    syncDockUI(pos);
+    localStorage.setItem("mss_anchor", anchor);
+    syncDockUI(pos, anchor);
     if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: "dock", pos }));
+      ws.send(JSON.stringify({ type: "dock", pos, anchor }));
     } else {
       fetch(`/api/action?id=dock_${encodeURIComponent(pos)}`, { method: "POST" }).catch(() => {});
     }
   }
 
   if (optDock) {
-    optDock.addEventListener("change", () => applyDockPosition(optDock.value));
+    optDock.addEventListener("change", () => applyDockPosition(optDock.value, savedAnchor));
   }
-  document.querySelectorAll(".dock-pill").forEach((btn) => {
-    btn.addEventListener("click", () => applyDockPosition(btn.dataset.dock));
+  document.querySelectorAll(".dock-pill[data-dock]").forEach((btn) => {
+    btn.addEventListener("click", () => applyDockPosition(btn.dataset.dock, savedAnchor));
+  });
+  document.querySelectorAll(".dock-pill[data-anchor]").forEach((btn) => {
+    btn.addEventListener("click", () => applyDockPosition(optDock ? optDock.value : "right", btn.dataset.anchor));
   });
 
   if (pcHost) pcHost.textContent = window.location.host;
@@ -716,6 +727,7 @@
         fps: Number(optFps.value) || 60,
         quality: Number(optQuality.value) || 75,
         dock: (optDock && optDock.value) || "right",
+        anchor: savedAnchor || "pc",
       }));
       startPing();
     };

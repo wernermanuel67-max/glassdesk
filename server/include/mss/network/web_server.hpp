@@ -24,12 +24,13 @@ struct WebClientRequest {
     uint16_t fps = 60;
     int quality = 75;
     std::string dock_position = "right";
+    std::string dock_anchor = "pc";
 };
 
 struct WebCallbacks {
     std::function<void(const WebClientRequest&)> on_client_connected;
     std::function<void(uint64_t client_id, int quality)> on_quality_changed;
-    std::function<void(uint64_t client_id, const std::string& position)> on_dock_changed;
+    std::function<void(uint64_t client_id, const std::string& position, const std::string& anchor)> on_dock_changed;
     std::function<void(uint64_t client_id, const proto::InputEventMessage&)> on_input_event;
     std::function<void(uint64_t client_id)> on_client_disconnected;
     std::function<std::string()> on_stats_requested;

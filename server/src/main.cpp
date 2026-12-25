@@ -163,7 +163,7 @@ int main(int argc, char* argv[]) {
         }
     };
 
-    web_cbs.on_dock_changed = [&](uint64_t client_id, const std::string& pos) {
+    web_cbs.on_dock_changed = [&](uint64_t client_id, const std::string& pos, const std::string& anchor) {
         size_t slot_idx = 0;
         {
             std::lock_guard<std::mutex> lock(sessions_mutex);
@@ -171,7 +171,7 @@ int main(int argc, char* argv[]) {
                 slot_idx = it->second.slot_index;
             }
         }
-        mss::SystemMonitor::dock_virtual_monitor(pos, slot_idx);
+        mss::SystemMonitor::dock_virtual_monitor(pos, slot_idx, anchor);
     };
 
     web_cbs.on_input_event = [&](uint64_t client_id, const mss::proto::InputEventMessage& evt) {

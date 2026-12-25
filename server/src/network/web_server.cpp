@@ -666,6 +666,8 @@ void WebServer::handle_ws_text(uint64_t client_id, const std::shared_ptr<WsClien
         const int quality = static_cast<int>(std::clamp(json_get_number(text, "quality", 75.0), 30.0, 95.0));
         std::string dock = json_get_string(text, "dock");
         if (dock.empty()) dock = "right";
+        std::string anchor = json_get_string(text, "anchor");
+        if (anchor.empty()) anchor = "pc";
 
         std::ostringstream ack;
         ack << "{\"type\":\"hello_ack\",\"server\":\"" << config_.server_name
@@ -685,6 +687,7 @@ void WebServer::handle_ws_text(uint64_t client_id, const std::shared_ptr<WsClien
                 .fps = fps,
                 .quality = quality,
                 .dock_position = dock,
+                .dock_anchor = anchor,
             };
             std::thread([cb = callbacks_.on_client_connected, req]() { cb(req); }).detach();
         }
@@ -701,8 +704,10 @@ void WebServer::handle_ws_text(uint64_t client_id, const std::shared_ptr<WsClien
         }
     } else if (type == "dock") {
         const std::string pos = json_get_string(text, "pos");
+        std::string anchor = json_get_string(text, "anchor");
+        if (anchor.empty()) anchor = "pc";
         if (!pos.empty() && callbacks_.on_dock_changed) {
-            callbacks_.on_dock_changed(client_id, pos);
+            callbacks_.on_dock_changed(client_id, pos, anchor);
         }
     } else if (type == "input") {
         const std::string kind = json_get_string(text, "kind");
