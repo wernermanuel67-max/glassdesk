@@ -137,6 +137,21 @@
   }
   applyLanguage(initialLang);
 
+  // Kiosk / Pure HDMI Monitor Mode (?kiosk=1&res=1280x720&fps=30&dock=right)
+  // Hides all UI (Spotify, Dashboard, Settings, HUD) and auto-connects forever!
+  const urlParams = new URLSearchParams(window.location.search);
+  const isKioskMode = urlParams.get("kiosk") === "1";
+  if (isKioskMode) {
+    if (urlParams.get("res") && optRes) optRes.value = urlParams.get("res");
+    if (urlParams.get("fps") && optFps) optFps.value = urlParams.get("fps");
+    if (urlParams.get("quality") && optQuality) optQuality.value = urlParams.get("quality");
+    if (optReconnect) optReconnect.checked = true;
+    const shell = $("app-shell");
+    if (shell) shell.style.display = "none";
+    if (hudBar) hudBar.style.display = "none";
+    if (monitorView) monitorView.classList.remove("hidden");
+  }
+
   let savedAnchor = localStorage.getItem("mss_anchor") || "pc";
 
   function syncDockUI(pos, anchor) {
@@ -775,6 +790,7 @@
 
   let hudHideTimer = null;
   function showHudTemporarily(ms = 3500) {
+    if (isKioskMode) return;
     hudBar.classList.remove("hidden");
     clearTimeout(hudHideTimer);
     if (ms > 0) {
@@ -1029,4 +1045,15 @@
   }
   canvas.addEventListener("pointerup", endPointer);
   canvas.addEventListener("pointercancel", endPointer);
+
+  if (isKioskMode) {
+    const kDock = urlParams.get("dock");
+    if (kDock) {
+      savedDock && localStorage.setItem("mss_dock", kDock);
+      if (optDock) optDock.value = kDock;
+    }
+    const kAnchor = urlParams.get("anchor");
+    if (kAnchor) savedAnchor = kAnchor;
+    connect();
+  }
 })();
