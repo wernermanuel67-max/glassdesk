@@ -17,8 +17,10 @@ namespace mss {
 
 using WebFrameSink = std::function<void(uint16_t width, uint16_t height, const std::vector<uint8_t>& jpeg,
                                         bool cursor_present, bool cursor_at_top)>;
+using WebH264Sink = std::function<void(uint16_t width, uint16_t height, const std::vector<uint8_t>& annexb,
+                                       bool is_keyframe, bool cursor_present, bool cursor_at_top)>;
 
-// Manages the full streaming pipeline for an active iPad connection (native UDP/H.264 OR Safari PWA/WebSocket):
+// Manages the full streaming pipeline for an active client (native UDP/H.264, Safari PWA/JPEG, or Pi3/H.264):
 // VirtualDisplay -> FrameCapture -> Encoder -> Streamer + Input Injection.
 class StreamSession {
 public:
@@ -27,6 +29,7 @@ public:
 
     bool start(const net::ClientSessionInfo& client);
     bool start_web(uint16_t width, uint16_t height, uint16_t fps, int jpeg_quality, WebFrameSink sink);
+    bool start_web_h264(uint16_t width, uint16_t height, uint16_t fps, uint32_t bitrate_kbps, WebH264Sink sink);
     void stop();
 
     void update_config(const proto::ConfigUpdateMessage& update);

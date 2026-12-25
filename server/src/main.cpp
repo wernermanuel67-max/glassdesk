@@ -132,28 +132,48 @@ int main(int argc, char* argv[]) {
         }
 
         std::ostringstream oss;
-        oss << "iPad #" << req.client_id << " (Slot " << slot_idx << ") verbunden (" << req.peer_ip << ") -> "
-            << req.width << "x" << req.height << " @ " << req.fps << " FPS (Qualität " << req.quality << ")";
+        oss << "Client #" << req.client_id << " (Slot " << slot_idx << ", " << req.codec << ") verbunden ("
+            << req.peer_ip << ") -> " << req.width << "x" << req.height << " @ " << req.fps << " FPS";
         mss::Logger::log(mss::LogLevel::Info, "Main", oss.str());
 
         const uint64_t cid = req.client_id;
-        sess->start_web(
-            req.width, req.height, req.fps, req.quality,
-            [&web_ptr, cid, last_cursor = false, last_top = false](
-                uint16_t w, uint16_t h, const std::vector<uint8_t>& jpeg,
-                bool cursor_present, bool cursor_at_top) mutable {
-                if (!web_ptr) return;
-                if (cursor_present != last_cursor || cursor_at_top != last_top) {
-                    const std::string ev =
-                        std::string("{\"type\":\"cursor_state\",\"present\":") +
-                        (cursor_present ? "true" : "false") + ",\"top\":" +
-                        (cursor_at_top ? "true" : "false") + "}";
-                    web_ptr->send_text_event(cid, ev);
-                    last_cursor = cursor_present;
-                    last_top = cursor_at_top;
-                }
-                web_ptr->send_jpeg_frame(cid, w, h, jpeg);
-            });
+        if (req.codec == "h264") {
+            sess->start_web_h264(
+                req.width, req.height, req.fps, req.bitrate_kbps,
+                [&web_ptr, cid, last_cursor = false, last_top = false](
+                    uint16_t w, uint16_t h, const std::vector<uint8_t>& annexb, bool is_keyframe,
+                    bool cursor_present, bool cursor_at_top) mutable {
+                    if (!web_ptr) return;
+                    if (cursor_present != last_cursor || cursor_at_top != last_top) {
+                        const std::string ev =
+                            std::string("{\"type\":\"cursor_state\",\"present\":") +
+                            (cursor_present ? "true" : "false") + ",\"top\":" +
+                            (cursor_at_top ? "true" : "false") + "}";
+                        web_ptr->send_text_event(cid, ev);
+                        last_cursor = cursor_present;
+                        last_top = cursor_at_top;
+                    }
+                    web_ptr->send_h264_frame(cid, w, h, annexb, is_keyframe);
+                });
+        } else {
+            sess->start_web(
+                req.width, req.height, req.fps, req.quality,
+                [&web_ptr, cid, last_cursor = false, last_top = false](
+                    uint16_t w, uint16_t h, const std::vector<uint8_t>& jpeg,
+                    bool cursor_present, bool cursor_at_top) mutable {
+                    if (!web_ptr) return;
+                    if (cursor_present != last_cursor || cursor_at_top != last_top) {
+                        const std::string ev =
+                            std::string("{\"type\":\"cursor_state\",\"present\":") +
+                            (cursor_present ? "true" : "false") + ",\"top\":" +
+                            (cursor_at_top ? "true" : "false") + "}";
+                        web_ptr->send_text_event(cid, ev);
+                        last_cursor = cursor_present;
+                        last_top = cursor_at_top;
+                    }
+                    web_ptr->send_jpeg_frame(cid, w, h, jpeg);
+                });
+        }
     };
 
     web_cbs.on_quality_changed = [&](uint64_t client_id, int q) {

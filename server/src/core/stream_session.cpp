@@ -112,6 +112,41 @@ bool StreamSession::start_web(uint16_t width, uint16_t height, uint16_t fps, int
     return true;
 }
 
+bool StreamSession::start_web_h264(uint16_t width, uint16_t height, uint16_t fps, uint32_t bitrate_kbps,
+                                   WebH264Sink sink) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    stop();
+
+    encoder_ = std::make_unique<encoder::X264Encoder>();
+    encoder::EncoderConfig enc_cfg{
+        .width = width,
+        .height = height,
+        .fps = fps,
+        .bitrate_kbps = bitrate_kbps > 0 ? bitrate_kbps : 3500u,
+        .threads = 4,
+    };
+    if (!encoder_->init(enc_cfg)) {
+        Logger::log(LogLevel::Error, "StreamSession", "H.264 Encoder für WebSocket-Client fehlgeschlagen.");
+        return false;
+    }
+
+    auto on_frame = [this, sink = std::move(sink)](const capture::RawFrame& frame) {
+        encoder::EncodedPacket pkt;
+        if (encoder_ && encoder_->encode(frame, pkt)) {
+            sink(static_cast<uint16_t>(frame.width), static_cast<uint16_t>(frame.height),
+                 pkt.annexb_data, pkt.is_keyframe, frame.cursor_present, frame.cursor_at_top);
+        }
+    };
+
+    if (!start_capture(width, height, fps, std::move(on_frame))) {
+        stop();
+        return false;
+    }
+
+    active_ = true;
+    return true;
+}
+
 void StreamSession::stop() {
     active_ = false;
     if (capture_) {

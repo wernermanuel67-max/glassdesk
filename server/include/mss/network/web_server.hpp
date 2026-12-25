@@ -23,6 +23,8 @@ struct WebClientRequest {
     uint16_t height = 1215;
     uint16_t fps = 60;
     int quality = 75;
+    std::string codec = "jpeg";     // "jpeg" (Safari PWA) or "h264" (Native Pi 3 ultra-low-bandwidth)
+    uint32_t bitrate_kbps = 3500;
     std::string dock_position = "right";
     std::string dock_anchor = "pc";
 };
@@ -65,6 +67,8 @@ public:
     // Sends a binary JPEG frame (12B header + JPEG payload) to a specific connected iPad.
     // Non-blocking per-client frame drop prevents slow Wi-Fi on one iPad from affecting others.
     void send_jpeg_frame(uint64_t client_id, uint16_t width, uint16_t height, const std::vector<uint8_t>& jpeg_bytes);
+    void send_h264_frame(uint64_t client_id, uint16_t width, uint16_t height,
+                         const std::vector<uint8_t>& annexb_bytes, bool is_keyframe);
     void send_text_event(uint64_t client_id, const std::string& json);
 
 private:

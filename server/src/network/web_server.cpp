@@ -664,6 +664,9 @@ void WebServer::handle_ws_text(uint64_t client_id, const std::shared_ptr<WsClien
         const uint16_t h = static_cast<uint16_t>(std::clamp(json_get_number(text, "height", config_.height), 240.0, 4096.0));
         const uint16_t fps = static_cast<uint16_t>(std::clamp(json_get_number(text, "fps", config_.fps), 15.0, 120.0));
         const int quality = static_cast<int>(std::clamp(json_get_number(text, "quality", 75.0), 30.0, 95.0));
+        std::string codec = json_get_string(text, "codec");
+        if (codec != "h264") codec = "jpeg";
+        const uint32_t bitrate = static_cast<uint32_t>(std::clamp(json_get_number(text, "bitrate", 3500.0), 500.0, 25000.0));
         std::string dock = json_get_string(text, "dock");
         if (dock.empty()) dock = "right";
         std::string anchor = json_get_string(text, "anchor");
@@ -673,7 +676,8 @@ void WebServer::handle_ws_text(uint64_t client_id, const std::shared_ptr<WsClien
         ack << "{\"type\":\"hello_ack\",\"server\":\"" << config_.server_name
             << "\",\"client_id\":" << client_id
             << ",\"width\":" << w << ",\"height\":" << h
-            << ",\"fps\":" << fps << ",\"mode\":\"" << config_.capture_mode << "\"}";
+            << ",\"fps\":" << fps << ",\"codec\":\"" << codec
+            << "\",\"mode\":\"" << config_.capture_mode << "\"}";
         const std::string ack_str = ack.str();
         send_ws_frame(client, 0x01, reinterpret_cast<const uint8_t*>(ack_str.data()), ack_str.size());
 
@@ -686,6 +690,8 @@ void WebServer::handle_ws_text(uint64_t client_id, const std::shared_ptr<WsClien
                 .height = h,
                 .fps = fps,
                 .quality = quality,
+                .codec = codec,
+                .bitrate_kbps = bitrate,
                 .dock_position = dock,
                 .dock_anchor = anchor,
             };
@@ -813,6 +819,84 @@ void WebServer::send_jpeg_frame(uint64_t client_id, uint16_t width, uint16_t hei
     }
 
     client->frame_in_flight.store(false);
+}
+
+void WebServer::send_h264_frame(uint64_t client_id, uint16_t width, uint16_t height,
+                                const std::vector<uint8_t>& annexb_bytes, bool is_keyframe) {
+    if (annexb_bytes.empty()) return;
+
+    std::shared_ptr<WsClientState> client;
+    {
+        std::lock_guard<std::mutex> lock(clients_mutex_);
+        const auto it = ws_clients_.find(client_id);
+        if (it == ws_clients_.end()) return;
+        client = it->second;
+    }
+    if (!client) return;
+
+    // For H.264 over TCP we must preserve P-frame reference chain (never silently drop mid-GOP)
+    std::lock_guard<std::mutex> lock(client->send_mutex);
+    const int fd = client->fd;
+    if (fd < 0) return;
+
+    uint8_t mssh_hdr[12] = {
+        'M', 'S', 'S', 'H',
+        0, static_cast<uint8_t>(is_keyframe ? 1 : 0),
+        static_cast<uint8_t>((width >> 8) & 0xFF),
+        static_cast<uint8_t>(width & 0xFF),
+        static_cast<uint8_t>((height >> 8) & 0xFF),
+        static_cast<uint8_t>(height & 0xFF),
+        0, 0,
+    };
+
+    uint8_t ws_hdr[10]{};
+    size_t ws_hdr_len = 0;
+    ws_hdr[ws_hdr_len++] = static_cast<uint8_t>(0x80 | 0x02);  // FIN + Binary
+    const size_t total_payload = sizeof(mssh_hdr) + annexb_bytes.size();
+    if (total_payload < 126) {
+        ws_hdr[ws_hdr_len++] = static_cast<uint8_t>(total_payload);
+    } else if (total_payload <= 65535) {
+        ws_hdr[ws_hdr_len++] = 126;
+        ws_hdr[ws_hdr_len++] = static_cast<uint8_t>((total_payload >> 8) & 0xFF);
+        ws_hdr[ws_hdr_len++] = static_cast<uint8_t>(total_payload & 0xFF);
+    } else {
+        ws_hdr[ws_hdr_len++] = 127;
+        for (int i = 7; i >= 0; --i) {
+            ws_hdr[ws_hdr_len++] = static_cast<uint8_t>((total_payload >> (i * 8)) & 0xFF);
+        }
+    }
+
+    iovec iov[3] = {
+        {ws_hdr, ws_hdr_len},
+        {mssh_hdr, sizeof(mssh_hdr)},
+        {const_cast<uint8_t*>(annexb_bytes.data()), annexb_bytes.size()},
+    };
+    msghdr msg{};
+    msg.msg_iov = iov;
+    msg.msg_iovlen = 3;
+
+    const size_t expected_total = ws_hdr_len + total_payload;
+    const ssize_t first_sent = ::sendmsg(fd, &msg, MSG_NOSIGNAL);
+    bool ok = (first_sent == static_cast<ssize_t>(expected_total));
+    if (first_sent > 0 && !ok) {
+        size_t remaining_skip = static_cast<size_t>(first_sent);
+        ok = true;
+        for (int k = 0; k < 3 && ok; ++k) {
+            if (remaining_skip >= iov[k].iov_len) {
+                remaining_skip -= iov[k].iov_len;
+            } else {
+                const uint8_t* ptr = static_cast<const uint8_t*>(iov[k].iov_base) + remaining_skip;
+                ok = send_all(fd, ptr, iov[k].iov_len - remaining_skip);
+                remaining_skip = 0;
+            }
+        }
+    }
+
+    if (ok && client->frames_sent.fetch_add(1) == 0) {
+        Logger::log(LogLevel::Info, "WebServer",
+                    "Client #" + std::to_string(client_id) + " erster H.264-Frame gesendet (" +
+                        std::to_string(annexb_bytes.size() / 1024) + " KB)");
+    }
 }
 
 void WebServer::send_text_event(uint64_t client_id, const std::string& json) {
