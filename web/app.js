@@ -137,14 +137,14 @@
   }
   applyLanguage(initialLang);
 
-  // Kiosk / Pure HDMI Monitor Mode (?kiosk=1&res=1280x720&fps=30&dock=right)
+  // Kiosk / Pure HDMI Monitor Mode (?kiosk=1&res=1024x576&fps=30&quality=45&dock=left)
   // Hides all UI (Spotify, Dashboard, Settings, HUD) and auto-connects forever!
   const urlParams = new URLSearchParams(window.location.search);
   const isKioskMode = urlParams.get("kiosk") === "1";
+  const kioskRes = urlParams.get("res");
+  const kioskFps = urlParams.get("fps") ? Number(urlParams.get("fps")) : null;
+  const kioskQuality = urlParams.get("quality") ? Number(urlParams.get("quality")) : null;
   if (isKioskMode) {
-    if (urlParams.get("res") && optRes) optRes.value = urlParams.get("res");
-    if (urlParams.get("fps") && optFps) optFps.value = urlParams.get("fps");
-    if (urlParams.get("quality") && optQuality) optQuality.value = urlParams.get("quality");
     if (optReconnect) optReconnect.checked = true;
     const shell = $("app-shell");
     if (shell) shell.style.display = "none";
@@ -712,7 +712,8 @@
   }
 
   function currentResolution() {
-    const [w, h] = optRes.value.split("x").map(Number);
+    const raw = (isKioskMode && kioskRes) ? kioskRes : (optRes ? optRes.value : "1620x1215");
+    const [w, h] = raw.split("x").map(Number);
     return { width: w || 1620, height: h || 1215 };
   }
 
@@ -739,8 +740,8 @@
         type: "hello",
         width,
         height,
-        fps: Number(optFps.value) || 60,
-        quality: Number(optQuality.value) || 75,
+        fps: (isKioskMode && kioskFps) ? kioskFps : (Number(optFps.value) || 60),
+        quality: (isKioskMode && kioskQuality) ? kioskQuality : (Number(optQuality.value) || 75),
         dock: (optDock && optDock.value) || "right",
         anchor: savedAnchor || "pc",
       }));
