@@ -195,14 +195,8 @@ void network_loop(const std::string& host, uint16_t port, int width, int height,
         }
 
         bool dock_sent = false;
-        auto connected_at = std::chrono::steady_clock::now();
 
         while (g_running.load()) {
-            if (!dock_sent && std::chrono::steady_clock::now() - connected_at > std::chrono::milliseconds(1200)) {
-                send_ws_text_masked(fd, "{\"type\":\"dock\",\"pos\":\"" + dock + "\",\"anchor\":\"pc\"}");
-                dock_sent = true;
-            }
-
             uint8_t hdr[2]{};
             if (!recv_exact(fd, hdr, 2)) break;
 
@@ -227,6 +221,10 @@ void network_loop(const std::string& host, uint16_t port, int width, int height,
                 break;
             } else if (opcode == 0x02 && payload.size() > 12 &&
                        payload[0] == 'M' && payload[1] == 'S' && payload[2] == 'S' && payload[3] == 'H') {
+                if (!dock_sent) {
+                    dock_sent = true;
+                    send_ws_text_masked(fd, "{\"type\":\"dock\",\"pos\":\"" + dock + "\",\"anchor\":\"pc\"}");
+                }
                 const bool is_key = (payload[5] & 1) != 0;
                 std::vector<uint8_t> annexb(payload.begin() + 12, payload.end());
                 fq.push(std::move(annexb), is_key);
