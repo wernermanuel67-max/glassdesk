@@ -591,20 +591,38 @@
   let audioCtx = null;
   let nextAudioTime = 0;
 
-  function startAudioStream() {
-    stopAudioStream();
+  function ensureAudioContext() {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    audioCtx = new AudioCtx({ sampleRate: 48000 });
-    audioCtx.resume().catch(() => {});
-    nextAudioTime = audioCtx.currentTime + 0.04;
+    if (!AudioCtx) return null;
+    if (!audioCtx || audioCtx.state === "closed") {
+      audioCtx = new AudioCtx({ sampleRate: 48000 });
+    }
+    if (audioCtx.state === "suspended") {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  }
+
+  // Unlock Safari WebAudio on first user gesture so remote PC toggle plays immediately
+  document.addEventListener("pointerdown", () => {
+    if (audioCtx && audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+  }, { passive: true });
+
+  function startAudioStream() {
+    if (audioWs && audioWs.readyState <= WebSocket.OPEN) return;
+    const ctx = ensureAudioContext();
+    if (!ctx) return;
+    nextAudioTime = ctx.currentTime + 0.04;
 
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    audioWs = new WebSocket(`${proto}//${window.location.host}/ws-audio`);
+    audioWs = new WebSocket(`${proto}//${window.location.host}/ws-audio?target=ipad`);
     audioWs.binaryType = "arraybuffer";
 
     audioWs.onopen = () => {
-      if (hudAudioBtn) hudAudioBtn.textContent = "Audio: An";
+      if (hudAudioBtn) {
+        hudAudioBtn.classList.remove("hidden");
+        hudAudioBtn.textContent = "Audio: An";
+      }
     };
     audioWs.onmessage = (ev) => {
       if (!audioCtx || !(ev.data instanceof ArrayBuffer)) return;
@@ -641,17 +659,15 @@
       try { audioWs.close(); } catch (_) {}
       audioWs = null;
     }
-    if (audioCtx) {
-      audioCtx.close().catch(() => {});
-      audioCtx = null;
-    }
     if (hudAudioBtn) hudAudioBtn.textContent = "Audio: Aus";
   }
 
   if (hudAudioBtn) {
     hudAudioBtn.addEventListener("click", () => {
-      if (audioWs) stopAudioStream();
-      else startAudioStream();
+      const turnOn = !audioWs;
+      fetch(`/api/ipad-audio?on=${turnOn ? 1 : 0}`, { method: "POST" }).catch(() => {});
+      if (turnOn) startAudioStream();
+      else stopAudioStream();
     });
   }
 
@@ -718,6 +734,7 @@
   }
 
   function connect() {
+    ensureAudioContext();
     clearTimeout(reconnectTimer);
     if (ws) {
       try { ws.close(); } catch (_) {}
@@ -814,10 +831,13 @@
       showHudTemporarily(4000);
       requestWakeLock();
       if (hudAudioBtn) {
-        const audioBeta = optAudio && optAudio.checked;
-        hudAudioBtn.classList.toggle("hidden", !audioBeta);
-        if (audioBeta) startAudioStream();
+        const audioOn = !!msg.ipad_audio || (optAudio && optAudio.checked);
+        hudAudioBtn.classList.remove("hidden");
+        if (audioOn) startAudioStream();
       }
+    } else if (msg.type === "ipad_audio") {
+      if (msg.enabled) startAudioStream();
+      else stopAudioStream();
     } else if (msg.type === "server_disconnect") {
       disconnect();
       setStatus("ok", "Vom PC getrennt");

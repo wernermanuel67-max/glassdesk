@@ -378,7 +378,8 @@ void WebServer::handle_connection(int client_fd, const std::string& peer_ip) {
                 << ",\"clients\":" << clients_ss.str()
                 << ",\"paused_ips\":" << paused_ss.str()
                 << ",\"connected_clients\":" << ws_count
-                << ",\"tv_audio\":" << (tv_audio_enabled_.load() ? "true" : "false") << "}";
+                << ",\"tv_audio\":" << (tv_audio_enabled_.load() ? "true" : "false")
+                << ",\"ipad_audio\":" << (ipad_audio_enabled_.load() ? "true" : "false") << "}";
         const std::string body = body_ss.str();
         std::ostringstream oss;
         oss << "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n"
@@ -431,6 +432,30 @@ void WebServer::handle_connection(int client_fd, const std::string& peer_ip) {
         Logger::log(LogLevel::Info, "AudioStream",
                     std::string("TV-Audio (HDMI Pi 3): ") + (tv_audio_enabled_.load() ? "AN" : "AUS"));
         const std::string body = std::string("{\"tv_audio\":") + (tv_audio_enabled_.load() ? "true" : "false") + "}";
+        const std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                                 std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
+    if (path.rfind("/api/ipad-audio?", 0) == 0) {
+        const std::string on = query_param(path, "on");
+        const bool enabled = (on == "1" || on == "true");
+        ipad_audio_enabled_.store(enabled);
+        Logger::log(LogLevel::Info, "AudioStream",
+                    std::string("iPad-Audio: ") + (enabled ? "AN" : "AUS"));
+        // Notify connected iPad / Web clients immediately
+        std::vector<uint64_t> web_ids;
+        {
+            std::lock_guard<std::mutex> lock(clients_mutex_);
+            for (const auto& [cid, st] : ws_clients_) {
+                if (st && st->codec != "h264") web_ids.push_back(cid);
+            }
+        }
+        const std::string msg = std::string("{\"type\":\"ipad_audio\",\"enabled\":") + (enabled ? "true" : "false") + "}";
+        for (const auto cid : web_ids) {
+            send_text_event(cid, msg);
+        }
+        const std::string body = std::string("{\"ipad_audio\":") + (enabled ? "true" : "false") + "}";
         const std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
                                  std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
         send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
@@ -547,7 +572,8 @@ void WebServer::handle_connection(int client_fd, const std::string& peer_ip) {
         if (k == "sec-websocket-key") ws_key = v;
     }
 
-    if (is_ws_upgrade && !ws_key.empty() && (path == "/ws" || path == "/ws-audio")) {
+    const bool is_audio_ws = (path == "/ws-audio" || path.rfind("/ws-audio?", 0) == 0);
+    if (is_ws_upgrade && !ws_key.empty() && (path == "/ws" || is_audio_ws)) {
         if (path == "/ws") {
             std::lock_guard<std::mutex> lock(clients_mutex_);
             if (paused_ips_.count(peer_ip) > 0) {
@@ -565,8 +591,9 @@ void WebServer::handle_connection(int client_fd, const std::string& peer_ip) {
         if (!send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size())) {
             return;
         }
-        if (path == "/ws-audio") {
-            handle_audio_websocket(client_fd, peer_ip);
+        if (is_audio_ws) {
+            const bool is_ipad = (query_param(path, "target") == "ipad");
+            handle_audio_websocket(client_fd, peer_ip, is_ipad);
         } else {
             handle_websocket(client_fd, peer_ip);
         }
@@ -689,8 +716,9 @@ void WebServer::handle_websocket(int client_fd, const std::string& peer_ip) {
                 "WebSocket #" + std::to_string(client_id) + " getrennt: " + peer_ip);
 }
 
-void WebServer::handle_audio_websocket(int client_fd, const std::string& peer_ip) {
-    Logger::log(LogLevel::Info, "AudioStream", "Experimenteller Audio-Stream gestartet für " + peer_ip);
+void WebServer::handle_audio_websocket(int client_fd, const std::string& peer_ip, bool is_ipad) {
+    Logger::log(LogLevel::Info, "AudioStream",
+                std::string(is_ipad ? "iPad-Audio-Stream" : "TV-Audio-Stream") + " gestartet für " + peer_ip);
 
     int pipe_fds[2]{-1, -1};
     if (::pipe(pipe_fds) != 0) {
@@ -749,8 +777,10 @@ void WebServer::handle_audio_websocket(int client_fd, const std::string& peer_ip
             }
             if (got < kChunkBytes) break;
 
-            // If TV-Audio toggle is OFF in Control App, send silence/skip without dropping the connection
-            if (!tv_audio_enabled_.load(std::memory_order_relaxed)) {
+            // If the target's audio toggle is OFF in Control App, skip without dropping the connection
+            const bool enabled = is_ipad ? ipad_audio_enabled_.load(std::memory_order_relaxed)
+                                         : tv_audio_enabled_.load(std::memory_order_relaxed);
+            if (!enabled) {
                 continue;
             }
 
@@ -804,7 +834,8 @@ void WebServer::handle_ws_text(uint64_t client_id, const std::shared_ptr<WsClien
             << "\",\"client_id\":" << client_id
             << ",\"width\":" << w << ",\"height\":" << h
             << ",\"fps\":" << fps << ",\"codec\":\"" << codec
-            << "\",\"mode\":\"" << config_.capture_mode << "\"}";
+            << "\",\"ipad_audio\":" << (ipad_audio_enabled_.load() ? "true" : "false")
+            << ",\"mode\":\"" << config_.capture_mode << "\"}";
         const std::string ack_str = ack.str();
         send_ws_frame(client, 0x01, reinterpret_cast<const uint8_t*>(ack_str.data()), ack_str.size());
 

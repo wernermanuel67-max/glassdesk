@@ -1,6 +1,7 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   let tvAudioOn = true;
+  let ipadAudioOn = false;
   let slidingVol = false;
   let slidingMixer = false;
 
@@ -14,6 +15,13 @@
       const btn = $("btn-tv-audio");
       btn.textContent = tvAudioOn ? "TV-Audio: AN" : "TV-Audio: AUS";
       btn.classList.toggle("on", tvAudioOn);
+
+      ipadAudioOn = !!d.ipad_audio;
+      const ipadBtn = $("btn-ipad-audio");
+      if (ipadBtn) {
+        ipadBtn.textContent = ipadAudioOn ? "iPad-Audio: AN" : "iPad-Audio: AUS";
+        ipadBtn.classList.toggle("on", ipadAudioOn);
+      }
 
       const clients = d.clients || [];
       const paused = d.paused_ips || [];
@@ -141,6 +149,11 @@
 
   $("btn-tv-audio").addEventListener("click", async () => {
     await fetch(`/api/tv-audio?on=${tvAudioOn ? 0 : 1}`, { method: "POST" }).catch(() => {});
+    refreshDevices();
+  });
+
+  $("btn-ipad-audio").addEventListener("click", async () => {
+    await fetch(`/api/ipad-audio?on=${ipadAudioOn ? 0 : 1}`, { method: "POST" }).catch(() => {});
     refreshDevices();
   });
 

@@ -93,7 +93,7 @@ private:
     void handle_connection(int client_fd, const std::string& peer_ip);
     void serve_http_file(int client_fd, const std::string& req_path);
     void handle_websocket(int client_fd, const std::string& peer_ip);
-    void handle_audio_websocket(int client_fd, const std::string& peer_ip);
+    void handle_audio_websocket(int client_fd, const std::string& peer_ip, bool is_ipad);
     void handle_ws_text(uint64_t client_id, const std::shared_ptr<WsClientState>& client,
                         const std::string& peer_ip, const std::string& text, bool& session_started);
 
@@ -111,6 +111,7 @@ private:
 
     std::atomic<uint64_t> next_client_id_{1};
     std::atomic<bool> tv_audio_enabled_{true};
+    std::atomic<bool> ipad_audio_enabled_{false};
     std::mutex clients_mutex_;
     std::unordered_map<uint64_t, std::shared_ptr<WsClientState>> ws_clients_;
     std::unordered_set<std::string> paused_ips_;
