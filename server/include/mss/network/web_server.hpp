@@ -38,6 +38,8 @@ struct WebCallbacks {
     std::function<std::string()> on_stats_requested;
     std::function<std::string()> on_media_requested;
     std::function<std::string()> on_mixer_requested;
+    std::function<std::string()> on_monitors_requested;
+    std::function<bool(const std::string& preset)> on_layout_preset_requested;
     std::function<std::string()> on_cover_path_requested;
     std::function<bool(double seconds)> on_seek_requested;
     std::function<bool(int percent)> on_volume_requested;
@@ -100,6 +102,7 @@ private:
     std::thread accept_thread_;
 
     std::atomic<uint64_t> next_client_id_{1};
+    std::atomic<bool> tv_audio_enabled_{true};
     std::mutex clients_mutex_;
     std::unordered_map<uint64_t, std::shared_ptr<WsClientState>> ws_clients_;
 };

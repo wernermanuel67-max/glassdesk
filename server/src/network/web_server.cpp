@@ -340,6 +340,46 @@ void WebServer::handle_connection(int client_fd, const std::string& peer_ip) {
         send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
         return;
     }
+    if (path == "/api/devices") {
+        const std::string mons = callbacks_.on_monitors_requested ? callbacks_.on_monitors_requested() : "[]";
+        size_t ws_count = 0;
+        {
+            std::lock_guard<std::mutex> lock(clients_mutex_);
+            ws_count = ws_clients_.size();
+        }
+        std::ostringstream body_ss;
+        body_ss << "{\"monitors\":" << mons
+                << ",\"connected_clients\":" << ws_count
+                << ",\"tv_audio\":" << (tv_audio_enabled_.load() ? "true" : "false") << "}";
+        const std::string body = body_ss.str();
+        std::ostringstream oss;
+        oss << "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n"
+            << "Content-Length: " << body.size() << "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+            << body;
+        const std::string resp = oss.str();
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
+    if (path.rfind("/api/tv-audio?", 0) == 0) {
+        const std::string on = query_param(path, "on");
+        tv_audio_enabled_.store(on == "1" || on == "true");
+        Logger::log(LogLevel::Info, "AudioStream",
+                    std::string("TV-Audio (HDMI Pi 3): ") + (tv_audio_enabled_.load() ? "AN" : "AUS"));
+        const std::string body = std::string("{\"tv_audio\":") + (tv_audio_enabled_.load() ? "true" : "false") + "}";
+        const std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                                 std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
+    if (path.rfind("/api/layout?", 0) == 0) {
+        const std::string preset = query_param(path, "preset");
+        const bool ok = callbacks_.on_layout_preset_requested ? callbacks_.on_layout_preset_requested(preset) : false;
+        const std::string body = std::string("{\"ok\":") + (ok ? "true" : "false") + "}";
+        const std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                                 std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
     if (path == "/api/mixer") {
         const std::string body = callbacks_.on_mixer_requested ? callbacks_.on_mixer_requested() : "[]";
         std::ostringstream oss;
@@ -634,6 +674,11 @@ void WebServer::handle_audio_websocket(int client_fd, const std::string& peer_ip
                 got += static_cast<size_t>(n);
             }
             if (got < kChunkBytes) break;
+
+            // If TV-Audio toggle is OFF in Control App, send silence/skip without dropping the connection
+            if (!tv_audio_enabled_.load(std::memory_order_relaxed)) {
+                continue;
+            }
 
             // Send directly as binary WebSocket frame (single thread owns client_fd)
             uint8_t hdr[4] = {

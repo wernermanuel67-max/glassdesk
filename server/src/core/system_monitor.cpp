@@ -768,4 +768,131 @@ bool SystemMonitor::dock_virtual_monitor(const std::string& position, size_t slo
     return true;
 }
 
+std::string SystemMonitor::monitors_json() {
+    const std::string out = run_capture("gdctl show 2>/dev/null");
+    struct Mon {
+        std::string conn;
+        std::string product;
+        std::string mode;
+    };
+    std::vector<Mon> mons;
+    bool expecting_mode = false;
+
+    std::istringstream iss(out);
+    std::string line;
+    while (std::getline(iss, line)) {
+        if (line.find("Logical monitors:") != std::string::npos) break;
+        if (const auto pos = line.find("Monitor "); pos != std::string::npos) {
+            std::string rest = line.substr(pos + 8);
+            const auto sp = rest.find(' ');
+            std::string conn = (sp == std::string::npos) ? rest : rest.substr(0, sp);
+            mons.push_back({conn, "", ""});
+            expecting_mode = false;
+        } else if (!mons.empty() && line.find("Product:") != std::string::npos) {
+            const auto p = line.find("Product:");
+            std::string prod = line.substr(p + 8);
+            prod.erase(0, prod.find_first_not_of(" \t"));
+            mons.back().product = prod;
+        } else if (!mons.empty() && line.find("Current mode") != std::string::npos) {
+            expecting_mode = true;
+        } else if (expecting_mode && !mons.empty()) {
+            const auto x_pos = line.find('x');
+            const auto at_pos = line.find('@');
+            if (x_pos != std::string::npos && at_pos != std::string::npos && at_pos > x_pos) {
+                size_t start = x_pos;
+                while (start > 0 && std::isdigit(static_cast<unsigned char>(line[start - 1]))) --start;
+                size_t end = at_pos + 1;
+                while (end < line.size() && (std::isdigit(static_cast<unsigned char>(line[end])) || line[end] == '.')) ++end;
+                mons.back().mode = line.substr(start, end - start);
+            }
+            expecting_mode = false;
+        }
+    }
+
+    std::ostringstream oss;
+    oss << "[";
+    for (size_t i = 0; i < mons.size(); ++i) {
+        if (i > 0) oss << ",";
+        oss << "{\"connector\":\"" << json_escape(mons[i].conn) << "\""
+            << ",\"product\":\"" << json_escape(mons[i].product) << "\""
+            << ",\"mode\":\"" << json_escape(mons[i].mode) << "\"}";
+    }
+    oss << "]";
+    return oss.str();
+}
+
+bool SystemMonitor::apply_layout_preset(const std::string& preset) {
+    const std::string out = run_capture("gdctl show 2>/dev/null");
+    struct Mon { std::string conn, mode; };
+    Mon primary;
+    std::vector<Mon> vms;
+    std::string cur_conn;
+    bool expecting_mode = false;
+
+    std::istringstream iss(out);
+    std::string line;
+    while (std::getline(iss, line)) {
+        if (line.find("Logical monitors:") != std::string::npos) break;
+        if (const auto pos = line.find("Monitor "); pos != std::string::npos) {
+            std::string rest = line.substr(pos + 8);
+            const auto sp = rest.find(' ');
+            cur_conn = (sp == std::string::npos) ? rest : rest.substr(0, sp);
+            expecting_mode = false;
+            if (cur_conn.rfind("Meta-", 0) == 0) vms.push_back({cur_conn, ""});
+            else if (primary.conn.empty()) primary.conn = cur_conn;
+        } else if (line.find("Current mode") != std::string::npos) {
+            expecting_mode = true;
+        } else if (expecting_mode && !cur_conn.empty()) {
+            const auto x_pos = line.find('x');
+            const auto at_pos = line.find('@');
+            if (x_pos != std::string::npos && at_pos != std::string::npos && at_pos > x_pos) {
+                size_t start = x_pos;
+                while (start > 0 && std::isdigit(static_cast<unsigned char>(line[start - 1]))) --start;
+                size_t end = at_pos + 1;
+                while (end < line.size() && (std::isdigit(static_cast<unsigned char>(line[end])) || line[end] == '.')) ++end;
+                std::string mode = line.substr(start, end - start);
+                if (cur_conn == primary.conn) primary.mode = mode;
+                else for (auto& v : vms) if (v.conn == cur_conn) v.mode = mode;
+            }
+            expecting_mode = false;
+        }
+    }
+
+    if (primary.conn.empty() || vms.empty()) return false;
+
+    std::vector<std::string> str_args = {"gdctl", "set", "-L", "--primary", "-M", primary.conn};
+    if (!primary.mode.empty()) { str_args.push_back("--mode"); str_args.push_back(primary.mode); }
+
+    // Identify Pi TV (16:9 like 1920x1080 or 1280x720) vs iPad (4:3 like 1620x1215 or 1280x960)
+    auto is_16_9 = [](const std::string& m) {
+        return m.rfind("1920x1080", 0) == 0 || m.rfind("1280x720", 0) == 0 || m.rfind("1024x576", 0) == 0;
+    };
+
+    for (size_t i = 0; i < vms.size(); ++i) {
+        std::string flag = "--right-of";
+        if (preset == "pi_left_ipad_below") {
+            flag = is_16_9(vms[i].mode) ? "--left-of" : "--below";
+        } else if (preset == "pi_right_ipad_below") {
+            flag = is_16_9(vms[i].mode) ? "--right-of" : "--below";
+        } else if (preset == "pi_left_ipad_right") {
+            flag = is_16_9(vms[i].mode) ? "--left-of" : "--right-of";
+        } else if (preset == "all_left") {
+            flag = "--left-of";
+        } else if (preset == "all_right") {
+            flag = "--right-of";
+        }
+        str_args.push_back("-L");
+        str_args.push_back(flag);
+        str_args.push_back(primary.conn);
+        str_args.push_back("-M");
+        str_args.push_back(vms[i].conn);
+        if (!vms[i].mode.empty()) { str_args.push_back("--mode"); str_args.push_back(vms[i].mode); }
+    }
+
+    std::vector<const char*> c_args;
+    for (const auto& s : str_args) c_args.push_back(s.c_str());
+    spawn_detached(c_args);
+    return true;
+}
+
 }  // namespace mss

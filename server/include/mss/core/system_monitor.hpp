@@ -69,6 +69,9 @@ public:
     // Positions virtual monitor `slot_index` (0 = Meta-0, 1 = Meta-1, ...) relative to anchor ("pc" or "ipad1").
     static bool dock_virtual_monitor(const std::string& position, size_t slot_index = 0,
                                      const std::string& anchor = "pc");
+    // Returns JSON of all active monitors (name, mode, position) and supports swapping Meta-0 <-> Meta-1.
+    static std::string monitors_json();
+    static bool apply_layout_preset(const std::string& preset);
 
 private:
     double read_cpu_percent();

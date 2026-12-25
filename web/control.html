@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#08080a">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <title>GlassDesk Control</title>
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    html, body { position: static; overflow: auto; height: auto; min-height: 100%; }
+    #ctrl-shell { max-width: 980px; margin: 0 auto; padding: 22px 24px 48px; display: flex; flex-direction: column; gap: 18px; }
+    .ctrl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+    .ctrl-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+    .ctrl-header h1 { margin: 0; font-size: 26px; letter-spacing: -0.025em; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 18px 16px; }
+    .toggle-big {
+      padding: 10px 18px; border-radius: 999px; font-size: 14px; font-weight: 650; cursor: pointer;
+      border: 1px solid var(--border); background: var(--glass-pill); color: var(--text);
+    }
+    .toggle-big.on { background: rgba(255, 255, 255, 0.92); color: #09090b; border-color: transparent; }
+    .mon-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 18px; border-top: 1px solid var(--divider); }
+    .mon-item:first-child { border-top: none; }
+    .link-btn { text-decoration: none; display: inline-flex; align-items: center; }
+  </style>
+</head>
+<body>
+  <div id="ctrl-shell">
+    <header class="ctrl-header">
+      <div>
+        <h1>GlassDesk Control</h1>
+        <div id="ctrl-sub" class="row-sub">Zentrale Steuerung für PC, iPad & Pi 3 TV</div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <div class="status-pill"><span class="dot ok"></span><span id="ctrl-clients">0 Clients</span></div>
+        <a href="/" class="sp-mini-btn link-btn">iPad-Ansicht</a>
+      </div>
+    </header>
+
+    <div class="ctrl-grid">
+      <!-- 1. TV-AUDIO (HDMI ÜBER PI 3) -->
+      <section class="card">
+        <div class="card-title">TV-Audio (HDMI über Pi 3)</div>
+        <div class="row">
+          <div>
+            <div class="row-title">Fernseher-Lautsprecher</div>
+            <div class="row-sub">Streamt PC-Ton direkt an den Pi-3-HDMI-TV</div>
+          </div>
+          <button id="btn-tv-audio" class="toggle-big">Lädt …</button>
+        </div>
+        <div class="row">
+          <span class="row-title">PC-Lautstärke</span>
+          <input id="ctrl-vol" class="sp-slider" style="max-width:170px" type="range" min="0" max="100" value="50">
+          <span id="ctrl-vol-val" class="mono">50%</span>
+        </div>
+        <div class="btn-row">
+          <button class="dock-pill" data-act="vol_mute">Ton Stumm</button>
+          <button class="dock-pill" data-act="mic_mute">Mikro Stumm</button>
+        </div>
+      </section>
+
+      <!-- 2. MONITOR-LAYOUT -->
+      <section class="card">
+        <div class="card-title">Aktive Monitore & Layout</div>
+        <div id="mon-list"><div class="mon-item"><span class="row-sub">Lade Monitore …</span></div></div>
+        <div class="btn-row">
+          <button class="dock-pill active" data-layout="pi_left_ipad_below">Pi Links · iPad Unten</button>
+          <button class="dock-pill" data-layout="pi_right_ipad_below">Pi Rechts · iPad Unten</button>
+          <button class="dock-pill" data-layout="pi_left_ipad_right">Pi Links · iPad Rechts</button>
+        </div>
+      </section>
+    </div>
+
+    <div class="ctrl-grid">
+      <!-- 3. SPOTIFY & SUCHE -->
+      <section class="card">
+        <div class="card-title">Spotify Steuerung & Suche</div>
+        <div class="row">
+          <div style="min-width:0;flex:1;">
+            <div id="c-sp-title" class="row-title" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Keine Wiedergabe</div>
+            <div id="c-sp-artist" class="row-sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Spotify</div>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="dock-pill" data-act="spotify_prev">Zurück</button>
+            <button id="c-sp-play" class="dock-pill active" data-act="spotify_play_pause">Play</button>
+            <button class="dock-pill" data-act="spotify_next">Weiter</button>
+          </div>
+        </div>
+        <div class="search-row">
+          <input id="c-search-in" class="glass-input" type="text" placeholder="Song suchen & direkt abspielen …">
+          <button id="c-search-btn" class="dock-pill active">Suchen</button>
+        </div>
+        <div id="c-search-res" class="search-results"></div>
+      </section>
+
+      <!-- 4. APP-MIXER & PC TELEMETRY -->
+      <section class="card">
+        <div class="card-title">App-Mixer & System</div>
+        <div class="row">
+          <span class="row-sub" id="c-stats">CPU –% · GPU –% · RAM – GB</span>
+        </div>
+        <div id="c-mixer">
+          <div class="row"><span class="row-sub">Keine aktiven Audio-Apps</span></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script src="/control.js"></script>
+</body>
+</html>
