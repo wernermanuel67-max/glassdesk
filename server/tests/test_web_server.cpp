@@ -124,6 +124,7 @@ TEST(WebServerTest, ServesHttpAndWebSocketHandshake) {
 
         ASSERT_EQ(connected_future.wait_for(std::chrono::seconds(2)), std::future_status::ready);
         const auto client = connected_future.get();
+        EXPECT_GT(client.client_id, 0u);
         EXPECT_EQ(client.width, 1280);
         EXPECT_EQ(client.height, 960);
         EXPECT_EQ(client.fps, 60);
@@ -131,5 +132,74 @@ TEST(WebServerTest, ServesHttpAndWebSocketHandshake) {
         ::close(fd);
     }
 
+    server.stop();
+}
+
+TEST(WebServerTest, SupportsMultipleSimultaneousWebSocketClients) {
+    const auto web_root = std::filesystem::path(MSS_PROJECT_ROOT) / "web";
+    mss::ServerConfig cfg;
+    cfg.bind_address = "127.0.0.1";
+    cfg.web_port = 0;
+
+    std::mutex mtx;
+    std::vector<uint64_t> ids;
+    std::promise<void> both_connected;
+    auto both_future = both_connected.get_future();
+
+    mss::net::WebCallbacks cbs;
+    cbs.on_client_connected = [&](const mss::net::WebClientRequest& req) {
+        std::lock_guard<std::mutex> lock(mtx);
+        ids.push_back(req.client_id);
+        if (ids.size() == 2) {
+            both_connected.set_value();
+        }
+    };
+
+    mss::net::WebServer server(cfg, web_root, std::move(cbs));
+    ASSERT_TRUE(server.start());
+
+    auto open_ws_and_hello = [&](const std::string& dock) -> int {
+        int fd = connect_tcp(server.bound_port());
+        if (fd < 0) return -1;
+        const std::string upgrade =
+            "GET /ws HTTP/1.1\r\n"
+            "Host: localhost\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n";
+        if (::send(fd, upgrade.data(), upgrade.size(), 0) <= 0) {
+            ::close(fd);
+            return -1;
+        }
+        char buf[512]{};
+        if (::recv(fd, buf, sizeof(buf) - 1, 0) <= 0) {
+            ::close(fd);
+            return -1;
+        }
+        const std::string payload = R"({"type":"hello","width":1280,"height":960,"fps":60,"quality":75,"dock":")" + dock + R"("})";
+        std::vector<uint8_t> frame;
+        frame.push_back(0x81);
+        frame.push_back(static_cast<uint8_t>(0x80 | payload.size()));
+        const uint8_t mask[4] = {0x11, 0x22, 0x33, 0x44};
+        frame.insert(frame.end(), mask, mask + 4);
+        for (size_t i = 0; i < payload.size(); ++i) {
+            frame.push_back(static_cast<uint8_t>(payload[i]) ^ mask[i & 3]);
+        }
+        ::send(fd, frame.data(), frame.size(), 0);
+        return fd;
+    };
+
+    int fd1 = open_ws_and_hello("right");
+    int fd2 = open_ws_and_hello("left");
+    ASSERT_GE(fd1, 0);
+    ASSERT_GE(fd2, 0);
+
+    ASSERT_EQ(both_future.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+    EXPECT_EQ(ids.size(), 2u);
+    EXPECT_NE(ids[0], ids[1]);
+
+    ::close(fd1);
+    ::close(fd2);
     server.stop();
 }

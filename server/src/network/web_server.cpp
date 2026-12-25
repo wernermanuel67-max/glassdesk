@@ -192,9 +192,11 @@ bool WebServer::start() {
 void WebServer::stop() {
     if (!running_.exchange(false)) return;
     {
-        std::lock_guard<std::mutex> lock(ws_send_mutex_);
-        if (active_ws_fd_ >= 0) {
-            ::shutdown(active_ws_fd_, SHUT_RDWR);
+        std::lock_guard<std::mutex> lock(clients_mutex_);
+        for (auto& [id, client] : ws_clients_) {
+            if (client && client->fd >= 0) {
+                ::shutdown(client->fd, SHUT_RDWR);
+            }
         }
     }
     if (listen_fd_ >= 0) {
@@ -496,11 +498,16 @@ void WebServer::serve_http_file(int client_fd, const std::string& req_path) {
 }
 
 void WebServer::handle_websocket(int client_fd, const std::string& peer_ip) {
-    Logger::log(LogLevel::Info, "WebServer", "WebSocket verbunden von " + peer_ip);
+    const uint64_t client_id = next_client_id_.fetch_add(1);
+    auto client = std::make_shared<WsClientState>();
+    client->fd = client_fd;
+
     {
-        std::lock_guard<std::mutex> lock(ws_send_mutex_);
-        active_ws_fd_ = client_fd;
+        std::lock_guard<std::mutex> lock(clients_mutex_);
+        ws_clients_[client_id] = client;
     }
+    Logger::log(LogLevel::Info, "WebServer",
+                "WebSocket #" + std::to_string(client_id) + " verbunden von " + peer_ip);
 
     auto read_exact = [&](uint8_t* dst, size_t len) -> bool {
         size_t got = 0;
@@ -550,23 +557,22 @@ void WebServer::handle_websocket(int client_fd, const std::string& peer_ip) {
         if (opcode == 0x08) {  // Close
             break;
         } else if (opcode == 0x09) {  // Ping -> Pong
-            send_ws_frame(client_fd, 0x0A, payload.data(), payload.size());
+            send_ws_frame(client, 0x0A, payload.data(), payload.size());
         } else if (opcode == 0x01) {  // Text JSON
             std::string text(reinterpret_cast<const char*>(payload.data()), payload.size());
-            handle_ws_text(client_fd, peer_ip, text, session_started);
+            handle_ws_text(client_id, client, peer_ip, text, session_started);
         }
     }
 
     {
-        std::lock_guard<std::mutex> lock(ws_send_mutex_);
-        if (active_ws_fd_ == client_fd) {
-            active_ws_fd_ = -1;
-        }
+        std::lock_guard<std::mutex> lock(clients_mutex_);
+        ws_clients_.erase(client_id);
     }
     if (session_started && callbacks_.on_client_disconnected) {
-        callbacks_.on_client_disconnected();
+        callbacks_.on_client_disconnected(client_id);
     }
-    Logger::log(LogLevel::Info, "WebServer", "WebSocket getrennt: " + peer_ip);
+    Logger::log(LogLevel::Info, "WebServer",
+                "WebSocket #" + std::to_string(client_id) + " getrennt: " + peer_ip);
 }
 
 void WebServer::handle_audio_websocket(int client_fd, const std::string& peer_ip) {
@@ -650,32 +656,36 @@ void WebServer::handle_audio_websocket(int client_fd, const std::string& peer_ip
     Logger::log(LogLevel::Info, "AudioStream", "Audio-Stream beendet für " + peer_ip);
 }
 
-void WebServer::handle_ws_text(int client_fd, const std::string& peer_ip, const std::string& text,
-                               bool& session_started) {
+void WebServer::handle_ws_text(uint64_t client_id, const std::shared_ptr<WsClientState>& client,
+                               const std::string& peer_ip, const std::string& text, bool& session_started) {
     const std::string type = json_get_string(text, "type");
     if (type == "hello") {
         const uint16_t w = static_cast<uint16_t>(std::clamp(json_get_number(text, "width", config_.width), 320.0, 4096.0));
         const uint16_t h = static_cast<uint16_t>(std::clamp(json_get_number(text, "height", config_.height), 240.0, 4096.0));
         const uint16_t fps = static_cast<uint16_t>(std::clamp(json_get_number(text, "fps", config_.fps), 15.0, 120.0));
         const int quality = static_cast<int>(std::clamp(json_get_number(text, "quality", 75.0), 30.0, 95.0));
+        std::string dock = json_get_string(text, "dock");
+        if (dock.empty()) dock = "right";
 
         std::ostringstream ack;
         ack << "{\"type\":\"hello_ack\",\"server\":\"" << config_.server_name
-            << "\",\"width\":" << w << ",\"height\":" << h
+            << "\",\"client_id\":" << client_id
+            << ",\"width\":" << w << ",\"height\":" << h
             << ",\"fps\":" << fps << ",\"mode\":\"" << config_.capture_mode << "\"}";
         const std::string ack_str = ack.str();
-        send_ws_frame(client_fd, 0x01, reinterpret_cast<const uint8_t*>(ack_str.data()), ack_str.size());
+        send_ws_frame(client, 0x01, reinterpret_cast<const uint8_t*>(ack_str.data()), ack_str.size());
 
         session_started = true;
         if (callbacks_.on_client_connected) {
             auto req = WebClientRequest{
+                .client_id = client_id,
                 .peer_ip = peer_ip,
                 .width = w,
                 .height = h,
                 .fps = fps,
                 .quality = quality,
+                .dock_position = dock,
             };
-            // Run portal/capture setup asynchronously so WebSocket pings & disconnect stay responsive!
             std::thread([cb = callbacks_.on_client_connected, req]() { cb(req); }).detach();
         }
     } else if (type == "ping") {
@@ -683,11 +693,16 @@ void WebServer::handle_ws_text(int client_fd, const std::string& peer_ip, const 
         std::ostringstream pong;
         pong << "{\"type\":\"pong\",\"t\":" << static_cast<uint64_t>(t) << "}";
         const std::string pong_str = pong.str();
-        send_ws_frame(client_fd, 0x01, reinterpret_cast<const uint8_t*>(pong_str.data()), pong_str.size());
+        send_ws_frame(client, 0x01, reinterpret_cast<const uint8_t*>(pong_str.data()), pong_str.size());
     } else if (type == "quality") {
         const int q = static_cast<int>(std::clamp(json_get_number(text, "quality", 75.0), 30.0, 95.0));
         if (callbacks_.on_quality_changed) {
-            callbacks_.on_quality_changed(q);
+            callbacks_.on_quality_changed(client_id, q);
+        }
+    } else if (type == "dock") {
+        const std::string pos = json_get_string(text, "pos");
+        if (!pos.empty() && callbacks_.on_dock_changed) {
+            callbacks_.on_dock_changed(client_id, pos);
         }
     } else if (type == "input") {
         const std::string kind = json_get_string(text, "kind");
@@ -706,23 +721,31 @@ void WebServer::handle_ws_text(int client_fd, const std::string& peer_ip, const 
         evt.scroll_dy = static_cast<int16_t>(json_get_number(text, "dy", 0.0));
 
         if (callbacks_.on_input_event) {
-            callbacks_.on_input_event(evt);
+            callbacks_.on_input_event(client_id, evt);
         }
     } else if (type == "disconnect") {
-        ::shutdown(client_fd, SHUT_RDWR);
+        ::shutdown(client->fd, SHUT_RDWR);
     }
 }
 
-void WebServer::send_jpeg_frame(uint16_t width, uint16_t height, const std::vector<uint8_t>& jpeg_bytes) {
+void WebServer::send_jpeg_frame(uint64_t client_id, uint16_t width, uint16_t height,
+                                const std::vector<uint8_t>& jpeg_bytes) {
     if (jpeg_bytes.empty()) return;
-    if (frame_in_flight_.exchange(true)) {
-        return;  // Drop frame cleanly instead of queueing latency on slow Wi-Fi
+
+    std::shared_ptr<WsClientState> client;
+    {
+        std::lock_guard<std::mutex> lock(clients_mutex_);
+        const auto it = ws_clients_.find(client_id);
+        if (it == ws_clients_.end()) return;
+        client = it->second;
+    }
+    if (!client || client->frame_in_flight.exchange(true)) {
+        return;  // Drop frame cleanly for this client without affecting other iPads
     }
 
-    int fd = -1;
     {
-        std::lock_guard<std::mutex> lock(ws_send_mutex_);
-        fd = active_ws_fd_;
+        std::lock_guard<std::mutex> lock(client->send_mutex);
+        const int fd = client->fd;
         if (fd >= 0) {
             uint8_t mssj_hdr[12] = {
                 'M', 'S', 'S', 'J', 0, 0,
@@ -750,7 +773,6 @@ void WebServer::send_jpeg_frame(uint16_t width, uint16_t height, const std::vect
                 }
             }
 
-            // Zero-copy scatter-gather send via sendmsg()
             iovec iov[3] = {
                 {ws_hdr, ws_hdr_len},
                 {mssj_hdr, sizeof(mssj_hdr)},
@@ -764,7 +786,6 @@ void WebServer::send_jpeg_frame(uint16_t width, uint16_t height, const std::vect
             const ssize_t first_sent = ::sendmsg(fd, &msg, MSG_NOSIGNAL);
             bool ok = (first_sent == static_cast<ssize_t>(expected_total));
             if (first_sent > 0 && !ok) {
-                // Handle rare partial sendmsg cleanly
                 size_t remaining_skip = static_cast<size_t>(first_sent);
                 ok = true;
                 for (int k = 0; k < 3 && ok; ++k) {
@@ -778,45 +799,35 @@ void WebServer::send_jpeg_frame(uint16_t width, uint16_t height, const std::vect
                 }
             }
 
-            if (ok) {
-                static std::atomic<uint64_t> sent_frames{0};
-                const auto n = sent_frames.fetch_add(1) + 1;
-                if (n == 1) {
-                    Logger::log(LogLevel::Info, "WebServer",
-                                "Erster Video-Frame gesendet (" + std::to_string(jpeg_bytes.size() / 1024) + " KB)");
-                }
+            if (ok && client->frames_sent.fetch_add(1) == 0) {
+                Logger::log(LogLevel::Info, "WebServer",
+                            "Client #" + std::to_string(client_id) + " erster Video-Frame gesendet (" +
+                                std::to_string(jpeg_bytes.size() / 1024) + " KB)");
             }
         }
     }
 
-    frame_in_flight_.store(false);
+    client->frame_in_flight.store(false);
 }
 
-void WebServer::send_text_event(const std::string& json) {
+void WebServer::send_text_event(uint64_t client_id, const std::string& json) {
     if (json.empty()) return;
-    int fd = -1;
+    std::shared_ptr<WsClientState> client;
     {
-        std::lock_guard<std::mutex> lock(ws_send_mutex_);
-        fd = active_ws_fd_;
-        if (fd < 0) return;
-        uint8_t hdr[4]{};
-        size_t hdr_len = 0;
-        hdr[hdr_len++] = static_cast<uint8_t>(0x80 | 0x01);  // FIN + Text
-        if (json.size() < 126) {
-            hdr[hdr_len++] = static_cast<uint8_t>(json.size());
-        } else {
-            hdr[hdr_len++] = 126;
-            hdr[hdr_len++] = static_cast<uint8_t>((json.size() >> 8) & 0xFF);
-            hdr[hdr_len++] = static_cast<uint8_t>(json.size() & 0xFF);
-        }
-        if (send_all(fd, hdr, hdr_len)) {
-            send_all(fd, reinterpret_cast<const uint8_t*>(json.data()), json.size());
-        }
+        std::lock_guard<std::mutex> lock(clients_mutex_);
+        const auto it = ws_clients_.find(client_id);
+        if (it == ws_clients_.end()) return;
+        client = it->second;
+    }
+    if (client) {
+        send_ws_frame(client, 0x01, reinterpret_cast<const uint8_t*>(json.data()), json.size());
     }
 }
 
-bool WebServer::send_ws_frame(int fd, uint8_t opcode, const uint8_t* data, size_t len) {
-    std::lock_guard<std::mutex> lock(ws_send_mutex_);
+bool WebServer::send_ws_frame(const std::shared_ptr<WsClientState>& client, uint8_t opcode, const uint8_t* data,
+                              size_t len) {
+    if (!client || client->fd < 0) return false;
+    std::lock_guard<std::mutex> lock(client->send_mutex);
     std::vector<uint8_t> hdr;
     hdr.reserve(10);
     hdr.push_back(static_cast<uint8_t>(0x80 | (opcode & 0x0F)));
@@ -830,8 +841,8 @@ bool WebServer::send_ws_frame(int fd, uint8_t opcode, const uint8_t* data, size_
         hdr.push_back(127);
         for (int i = 7; i >= 0; --i) hdr.push_back(static_cast<uint8_t>((len >> (i * 8)) & 0xFF));
     }
-    if (!send_all(fd, hdr.data(), hdr.size())) return false;
-    return len == 0 || send_all(fd, data, len);
+    if (!send_all(client->fd, hdr.data(), hdr.size())) return false;
+    return len == 0 || send_all(client->fd, data, len);
 }
 
 bool WebServer::send_all(int fd, const uint8_t* data, size_t len) {

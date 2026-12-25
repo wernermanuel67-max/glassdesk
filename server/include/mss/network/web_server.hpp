@@ -4,9 +4,11 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include "mss/config/config.hpp"
@@ -15,18 +17,21 @@
 namespace mss::net {
 
 struct WebClientRequest {
+    uint64_t client_id = 0;
     std::string peer_ip;
     uint16_t width = 1620;
     uint16_t height = 1215;
     uint16_t fps = 60;
     int quality = 75;
+    std::string dock_position = "right";
 };
 
 struct WebCallbacks {
     std::function<void(const WebClientRequest&)> on_client_connected;
-    std::function<void(int quality)> on_quality_changed;
-    std::function<void(const proto::InputEventMessage&)> on_input_event;
-    std::function<void()> on_client_disconnected;
+    std::function<void(uint64_t client_id, int quality)> on_quality_changed;
+    std::function<void(uint64_t client_id, const std::string& position)> on_dock_changed;
+    std::function<void(uint64_t client_id, const proto::InputEventMessage&)> on_input_event;
+    std::function<void(uint64_t client_id)> on_client_disconnected;
     std::function<std::string()> on_stats_requested;
     std::function<std::string()> on_media_requested;
     std::function<std::string()> on_mixer_requested;
@@ -41,7 +46,7 @@ struct WebCallbacks {
     std::function<bool(const std::string& action_id)> on_action_requested;
 };
 
-// Lightweight HTTP/1.1 + RFC 6455 WebSocket server for the iPad Safari PWA client.
+// Multi-client HTTP/1.1 + RFC 6455 WebSocket server for 1..N simultaneous iPads.
 class WebServer {
 public:
     WebServer(ServerConfig config, std::filesystem::path web_root, WebCallbacks callbacks = {});
@@ -56,20 +61,28 @@ public:
     bool is_running() const { return running_.load(); }
     uint16_t bound_port() const { return bound_port_.load(); }
 
-    // Sends a binary JPEG frame (12B header + JPEG payload) to the active WebSocket client.
-    // Non-blocking / drops frame if another frame is currently being written (prevents latency buildup).
-    void send_jpeg_frame(uint16_t width, uint16_t height, const std::vector<uint8_t>& jpeg_bytes);
-    void send_text_event(const std::string& json);
+    // Sends a binary JPEG frame (12B header + JPEG payload) to a specific connected iPad.
+    // Non-blocking per-client frame drop prevents slow Wi-Fi on one iPad from affecting others.
+    void send_jpeg_frame(uint64_t client_id, uint16_t width, uint16_t height, const std::vector<uint8_t>& jpeg_bytes);
+    void send_text_event(uint64_t client_id, const std::string& json);
 
 private:
+    struct WsClientState {
+        int fd = -1;
+        std::mutex send_mutex;
+        std::atomic<bool> frame_in_flight{false};
+        std::atomic<uint64_t> frames_sent{0};
+    };
+
     void accept_loop();
     void handle_connection(int client_fd, const std::string& peer_ip);
     void serve_http_file(int client_fd, const std::string& req_path);
     void handle_websocket(int client_fd, const std::string& peer_ip);
     void handle_audio_websocket(int client_fd, const std::string& peer_ip);
-    void handle_ws_text(int client_fd, const std::string& peer_ip, const std::string& text, bool& session_started);
+    void handle_ws_text(uint64_t client_id, const std::shared_ptr<WsClientState>& client,
+                        const std::string& peer_ip, const std::string& text, bool& session_started);
 
-    bool send_ws_frame(int fd, uint8_t opcode, const uint8_t* data, size_t len);
+    bool send_ws_frame(const std::shared_ptr<WsClientState>& client, uint8_t opcode, const uint8_t* data, size_t len);
     bool send_all(int fd, const uint8_t* data, size_t len);
 
     ServerConfig config_;
@@ -81,9 +94,9 @@ private:
     std::atomic<uint16_t> bound_port_{0};
     std::thread accept_thread_;
 
-    std::mutex ws_send_mutex_;
-    int active_ws_fd_ = -1;
-    std::atomic<bool> frame_in_flight_{false};
+    std::atomic<uint64_t> next_client_id_{1};
+    std::mutex clients_mutex_;
+    std::unordered_map<uint64_t, std::shared_ptr<WsClientState>> ws_clients_;
 };
 
 }  // namespace mss::net

@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <map>
 #include <sstream>
 #include <thread>
 #include <vector>
@@ -646,13 +647,23 @@ bool SystemMonitor::search_and_play(const std::string& target, const std::string
     return true;
 }
 
-bool SystemMonitor::dock_virtual_monitor(const std::string& position) {
-    std::string flag;
-    if (position == "left") flag = "--left-of";
-    else if (position == "right") flag = "--right-of";
-    else if (position == "above") flag = "--above";
-    else if (position == "below") flag = "--below";
-    else return false;
+bool SystemMonitor::dock_virtual_monitor(const std::string& position, size_t slot_index) {
+    auto pos_to_flag = [](const std::string& p) -> std::string {
+        if (p == "left") return "--left-of";
+        if (p == "right") return "--right-of";
+        if (p == "above") return "--above";
+        if (p == "below") return "--below";
+        return {};
+    };
+    const std::string new_flag = pos_to_flag(position);
+    if (new_flag.empty()) return false;
+
+    static std::mutex dock_mtx;
+    static std::map<size_t, std::string> slot_positions;
+    {
+        std::lock_guard<std::mutex> lock(dock_mtx);
+        slot_positions[slot_index] = position;
+    }
 
     const std::string out = run_capture("gdctl show 2>/dev/null");
     if (out.empty()) {
@@ -660,9 +671,12 @@ bool SystemMonitor::dock_virtual_monitor(const std::string& position) {
         return false;
     }
 
-    // Parse physical primary monitor + virtual Meta-* monitor and their current modes
-    std::string primary_conn, primary_mode;
-    std::string virtual_conn, virtual_mode;
+    struct MonEntry {
+        std::string conn;
+        std::string mode;
+    };
+    MonEntry primary_mon;
+    std::vector<MonEntry> virtual_mons;
     std::string cur_conn;
     bool expecting_mode = false;
 
@@ -677,14 +691,13 @@ bool SystemMonitor::dock_virtual_monitor(const std::string& position) {
             cur_conn = (sp == std::string::npos) ? rest : rest.substr(0, sp);
             expecting_mode = false;
             if (cur_conn.rfind("Meta-", 0) == 0) {
-                virtual_conn = cur_conn;
-            } else if (primary_conn.empty()) {
-                primary_conn = cur_conn;
+                virtual_mons.push_back({cur_conn, {}});
+            } else if (primary_mon.conn.empty()) {
+                primary_mon.conn = cur_conn;
             }
         } else if (line.find("Current mode") != std::string::npos) {
             expecting_mode = true;
         } else if (expecting_mode && !cur_conn.empty()) {
-            // Line looks like: "│  │   └──1920x1080@179.998"
             const auto x_pos = line.find('x');
             const auto at_pos = line.find('@');
             if (x_pos != std::string::npos && at_pos != std::string::npos && at_pos > x_pos) {
@@ -693,36 +706,57 @@ bool SystemMonitor::dock_virtual_monitor(const std::string& position) {
                 size_t end = at_pos + 1;
                 while (end < line.size() && (std::isdigit(static_cast<unsigned char>(line[end])) || line[end] == '.')) ++end;
                 std::string mode = line.substr(start, end - start);
-                if (cur_conn == virtual_conn) virtual_mode = mode;
-                else if (cur_conn == primary_conn) primary_mode = mode;
+                if (cur_conn == primary_mon.conn) {
+                    primary_mon.mode = mode;
+                } else {
+                    for (auto& vm : virtual_mons) {
+                        if (vm.conn == cur_conn) vm.mode = mode;
+                    }
+                }
             }
             expecting_mode = false;
         }
     }
 
-    if (primary_conn.empty() || virtual_conn.empty()) {
+    if (primary_mon.conn.empty() || virtual_mons.empty()) {
         Logger::log(LogLevel::Warn, "DisplayDock", "Virtueller Monitor (Meta-*) ist aktuell nicht aktiv.");
         return false;
     }
 
-    std::vector<const char*> args = {"gdctl", "set", "-L", "--primary", "-M", primary_conn.c_str()};
-    if (!primary_mode.empty()) {
-        args.push_back("--mode");
-        args.push_back(primary_mode.c_str());
-    }
-    args.push_back("-L");
-    args.push_back(flag.c_str());
-    args.push_back(primary_conn.c_str());
-    args.push_back("-M");
-    args.push_back(virtual_conn.c_str());
-    if (!virtual_mode.empty()) {
-        args.push_back("--mode");
-        args.push_back(virtual_mode.c_str());
+    // Build atomic gdctl command preserving primary monitor AND all active virtual monitors!
+    std::vector<std::string> str_args = {"gdctl", "set", "-L", "--primary", "-M", primary_mon.conn};
+    if (!primary_mon.mode.empty()) {
+        str_args.push_back("--mode");
+        str_args.push_back(primary_mon.mode);
     }
 
+    const char* default_sides[4] = {"right", "left", "above", "below"};
+    std::lock_guard<std::mutex> lock(dock_mtx);
+    for (size_t i = 0; i < virtual_mons.size(); ++i) {
+        std::string side = default_sides[i % 4];
+        if (const auto it = slot_positions.find(i); it != slot_positions.end()) {
+            side = it->second;
+        }
+        const std::string flag = pos_to_flag(side);
+        str_args.push_back("-L");
+        str_args.push_back(flag.empty() ? "--right-of" : flag);
+        str_args.push_back(primary_mon.conn);
+        str_args.push_back("-M");
+        str_args.push_back(virtual_mons[i].conn);
+        if (!virtual_mons[i].mode.empty()) {
+            str_args.push_back("--mode");
+            str_args.push_back(virtual_mons[i].mode);
+        }
+    }
+
+    std::vector<const char*> c_args;
+    c_args.reserve(str_args.size());
+    for (const auto& s : str_args) c_args.push_back(s.c_str());
+
     Logger::log(LogLevel::Info, "DisplayDock",
-                "Positioniere " + virtual_conn + " (" + flag + " " + primary_conn + ")");
-    spawn_detached(args);
+                "Positioniere " + std::to_string(virtual_mons.size()) + " virtuelle(n) Monitor(e) (Slot " +
+                    std::to_string(slot_index) + " -> " + position + ")");
+    spawn_detached(c_args);
     return true;
 }
 

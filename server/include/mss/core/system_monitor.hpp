@@ -66,7 +66,8 @@ public:
     static bool execute_action(const std::string& action_id);
     static bool set_media_position(double seconds);
     static bool set_volume_percent(int percent);
-    static bool dock_virtual_monitor(const std::string& position);  // "left", "right", "above", "below"
+    // Positions virtual monitor `slot_index` (0 = Meta-0, 1 = Meta-1, ...) while keeping all other monitors active.
+    static bool dock_virtual_monitor(const std::string& position, size_t slot_index = 0);
 
 private:
     double read_cpu_percent();

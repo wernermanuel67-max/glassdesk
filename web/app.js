@@ -149,7 +149,11 @@
     const pos = explicitPos || (optDock ? optDock.value : "right") || "right";
     localStorage.setItem("mss_dock", pos);
     syncDockUI(pos);
-    fetch(`/api/action?id=dock_${encodeURIComponent(pos)}`, { method: "POST" }).catch(() => {});
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "dock", pos }));
+    } else {
+      fetch(`/api/action?id=dock_${encodeURIComponent(pos)}`, { method: "POST" }).catch(() => {});
+    }
   }
 
   if (optDock) {
@@ -711,6 +715,7 @@
         height,
         fps: Number(optFps.value) || 60,
         quality: Number(optQuality.value) || 75,
+        dock: (optDock && optDock.value) || "right",
       }));
       startPing();
     };
@@ -771,8 +776,9 @@
 
   function handleControl(msg) {
     if (msg.type === "hello_ack") {
-      if (pcName) pcName.textContent = msg.server || "Manu-PC";
-      hudServer.textContent = msg.server || "Verbunden";
+      if (pcName) pcName.textContent = msg.server || "PC";
+      const suffix = msg.client_id ? ` #${msg.client_id}` : "";
+      hudServer.textContent = (msg.server || "Verbunden") + suffix;
       setStatus("ok", `Verbunden mit ${msg.server || "PC"}`);
       monitorWaitingText.textContent = "Warte auf ersten Frame vom PC …";
       monitorView.classList.remove("hidden");
