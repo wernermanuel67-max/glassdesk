@@ -15,6 +15,55 @@
       btn.textContent = tvAudioOn ? "TV-Audio: AN" : "TV-Audio: AUS";
       btn.classList.toggle("on", tvAudioOn);
 
+      const clients = d.clients || [];
+      const paused = d.paused_ips || [];
+      const btnAll = $("btn-disconnect-all");
+      if (btnAll) btnAll.style.display = clients.length > 0 ? "inline-flex" : "none";
+
+      const clist = $("client-list");
+      clist.innerHTML = "";
+      if (clients.length === 0 && paused.length === 0) {
+        clist.innerHTML = '<div class="mon-item"><span class="row-sub">Keine Geräte verbunden</span></div>';
+      } else {
+        for (const c of clients) {
+          const row = document.createElement("div");
+          row.className = "mon-item";
+          const resInfo = c.width && c.height ? `${c.width}×${c.height} @ ${c.fps} FPS` : "Verbunden";
+          row.innerHTML =
+            `<div><div class="row-title">${c.label} #${c.id}</div>` +
+            `<div class="row-sub">${c.ip} · ${resInfo} (${(c.codec || "").toUpperCase()})</div></div>`;
+          const discBtn = document.createElement("button");
+          discBtn.className = "btn-danger";
+          discBtn.textContent = "Trennen";
+          discBtn.addEventListener("click", async () => {
+            discBtn.disabled = true;
+            discBtn.textContent = "Trenne …";
+            await fetch(`/api/disconnect?id=${c.id}`, { method: "POST" }).catch(() => {});
+            setTimeout(refreshDevices, 300);
+          });
+          row.appendChild(discBtn);
+          clist.appendChild(row);
+        }
+        for (const ip of paused) {
+          const row = document.createElement("div");
+          row.className = "mon-item";
+          row.innerHTML =
+            `<div><div class="row-title">Pi 3 TV (getrennt)</div>` +
+            `<div class="row-sub">${ip} · Auto-Reconnect pausiert</div></div>`;
+          const allowBtn = document.createElement("button");
+          allowBtn.className = "dock-pill active";
+          allowBtn.textContent = "Wieder verbinden";
+          allowBtn.addEventListener("click", async () => {
+            allowBtn.disabled = true;
+            allowBtn.textContent = "Verbinde …";
+            await fetch(`/api/allow?ip=${encodeURIComponent(ip)}`, { method: "POST" }).catch(() => {});
+            setTimeout(refreshDevices, 1200);
+          });
+          row.appendChild(allowBtn);
+          clist.appendChild(row);
+        }
+      }
+
       const list = $("mon-list");
       list.innerHTML = "";
       for (const m of (d.monitors || [])) {
@@ -93,6 +142,11 @@
   $("btn-tv-audio").addEventListener("click", async () => {
     await fetch(`/api/tv-audio?on=${tvAudioOn ? 0 : 1}`, { method: "POST" }).catch(() => {});
     refreshDevices();
+  });
+
+  $("btn-disconnect-all").addEventListener("click", async () => {
+    await fetch("/api/disconnect?all=1", { method: "POST" }).catch(() => {});
+    setTimeout(refreshDevices, 350);
   });
 
   $("ctrl-vol").addEventListener("input", () => {

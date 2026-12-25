@@ -19,8 +19,15 @@
       border: 1px solid var(--border); background: var(--glass-pill); color: var(--text);
     }
     .toggle-big.on { background: rgba(255, 255, 255, 0.92); color: #09090b; border-color: transparent; }
-    .mon-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 18px; border-top: 1px solid var(--divider); }
+    .mon-item { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 18px; border-top: 1px solid var(--divider); }
     .mon-item:first-child { border-top: none; }
+    .card-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px 0; }
+    .card-head .card-title { padding: 0; }
+    .btn-danger {
+      padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; cursor: pointer;
+      border: 1px solid rgba(255, 255, 255, 0.22); background: rgba(255, 255, 255, 0.08); color: var(--text);
+    }
+    .btn-danger:hover { background: rgba(255, 255, 255, 0.18); }
     .link-btn { text-decoration: none; display: inline-flex; align-items: center; }
   </style>
 </head>
@@ -36,6 +43,15 @@
         <a href="/" class="sp-mini-btn link-btn">iPad-Ansicht</a>
       </div>
     </header>
+
+    <!-- 0. VERBUNDENE GERÄTE (TRENNEN / WIEDER VERBINDEN) -->
+    <section class="card">
+      <div class="card-head">
+        <div class="card-title">Verbundene Geräte</div>
+        <button id="btn-disconnect-all" class="btn-danger" style="display:none;">Alle trennen</button>
+      </div>
+      <div id="client-list"><div class="mon-item"><span class="row-sub">Keine Geräte verbunden</span></div></div>
+    </section>
 
     <div class="ctrl-grid">
       <!-- 1. TV-AUDIO (HDMI ÜBER PI 3) -->

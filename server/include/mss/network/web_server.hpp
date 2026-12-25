@@ -9,6 +9,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "mss/config/config.hpp"
@@ -72,10 +73,17 @@ public:
     void send_h264_frame(uint64_t client_id, uint16_t width, uint16_t height,
                          const std::vector<uint8_t>& annexb_bytes, bool is_keyframe);
     void send_text_event(uint64_t client_id, const std::string& json);
+    bool disconnect_client(uint64_t client_id);
+    size_t disconnect_all_clients();
 
 private:
     struct WsClientState {
         int fd = -1;
+        std::string peer_ip;
+        std::string codec = "jpeg";
+        uint16_t width = 0;
+        uint16_t height = 0;
+        uint16_t fps = 0;
         std::mutex send_mutex;
         std::atomic<bool> frame_in_flight{false};
         std::atomic<uint64_t> frames_sent{0};
@@ -105,6 +113,7 @@ private:
     std::atomic<bool> tv_audio_enabled_{true};
     std::mutex clients_mutex_;
     std::unordered_map<uint64_t, std::shared_ptr<WsClientState>> ws_clients_;
+    std::unordered_set<std::string> paused_ips_;
 };
 
 }  // namespace mss::net

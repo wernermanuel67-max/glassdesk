@@ -342,13 +342,41 @@ void WebServer::handle_connection(int client_fd, const std::string& peer_ip) {
     }
     if (path == "/api/devices") {
         const std::string mons = callbacks_.on_monitors_requested ? callbacks_.on_monitors_requested() : "[]";
+        std::ostringstream clients_ss;
+        std::ostringstream paused_ss;
         size_t ws_count = 0;
         {
             std::lock_guard<std::mutex> lock(clients_mutex_);
             ws_count = ws_clients_.size();
+            clients_ss << "[";
+            bool first = true;
+            for (const auto& [cid, st] : ws_clients_) {
+                if (!first) clients_ss << ",";
+                first = false;
+                const std::string label = (st->codec == "h264") ? "Pi 3 TV" : "iPad / Web";
+                clients_ss << "{\"id\":" << cid
+                           << ",\"ip\":\"" << st->peer_ip << "\""
+                           << ",\"label\":\"" << label << "\""
+                           << ",\"codec\":\"" << st->codec << "\""
+                           << ",\"width\":" << st->width
+                           << ",\"height\":" << st->height
+                           << ",\"fps\":" << st->fps << "}";
+            }
+            clients_ss << "]";
+
+            paused_ss << "[";
+            bool pfirst = true;
+            for (const auto& ip : paused_ips_) {
+                if (!pfirst) paused_ss << ",";
+                pfirst = false;
+                paused_ss << "\"" << ip << "\"";
+            }
+            paused_ss << "]";
         }
         std::ostringstream body_ss;
         body_ss << "{\"monitors\":" << mons
+                << ",\"clients\":" << clients_ss.str()
+                << ",\"paused_ips\":" << paused_ss.str()
                 << ",\"connected_clients\":" << ws_count
                 << ",\"tv_audio\":" << (tv_audio_enabled_.load() ? "true" : "false") << "}";
         const std::string body = body_ss.str();
@@ -357,6 +385,43 @@ void WebServer::handle_connection(int client_fd, const std::string& peer_ip) {
             << "Content-Length: " << body.size() << "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
             << body;
         const std::string resp = oss.str();
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
+    if (path.rfind("/api/disconnect", 0) == 0) {
+        bool ok = false;
+        const std::string all = query_param(path, "all");
+        const std::string id_str = query_param(path, "id");
+        if (all == "1" || all == "true") {
+            ok = disconnect_all_clients() > 0;
+        } else if (!id_str.empty()) {
+            try {
+                ok = disconnect_client(std::stoull(id_str));
+            } catch (...) {}
+        }
+        const std::string body = std::string("{\"ok\":") + (ok ? "true" : "false") + "}";
+        const std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                                 std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
+    if (path.rfind("/api/allow", 0) == 0) {
+        const std::string all = query_param(path, "all");
+        const std::string ip = query_param(path, "ip");
+        {
+            std::lock_guard<std::mutex> lock(clients_mutex_);
+            if (all == "1" || all == "true") {
+                paused_ips_.clear();
+            } else if (!ip.empty()) {
+                paused_ips_.erase(ip);
+            }
+        }
+        Logger::log(LogLevel::Info, "WebServer",
+                    ip.empty() ? "Alle pausierten Geräte wieder freigegeben."
+                               : ("Gerät wieder freigegeben: " + ip));
+        const std::string body = "{\"ok\":true}";
+        const std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                                 std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
         send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
         return;
     }
@@ -483,6 +548,14 @@ void WebServer::handle_connection(int client_fd, const std::string& peer_ip) {
     }
 
     if (is_ws_upgrade && !ws_key.empty() && (path == "/ws" || path == "/ws-audio")) {
+        if (path == "/ws") {
+            std::lock_guard<std::mutex> lock(clients_mutex_);
+            if (paused_ips_.count(peer_ip) > 0) {
+                const std::string resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+                return;
+            }
+        }
         const std::string accept_key = compute_ws_accept(ws_key);
         const std::string resp =
             "HTTP/1.1 101 Switching Protocols\r\n"
@@ -541,6 +614,7 @@ void WebServer::handle_websocket(int client_fd, const std::string& peer_ip) {
     const uint64_t client_id = next_client_id_.fetch_add(1);
     auto client = std::make_shared<WsClientState>();
     client->fd = client_fd;
+    client->peer_ip = peer_ip;
 
     {
         std::lock_guard<std::mutex> lock(clients_mutex_);
@@ -716,6 +790,14 @@ void WebServer::handle_ws_text(uint64_t client_id, const std::shared_ptr<WsClien
         if (dock.empty()) dock = "right";
         std::string anchor = json_get_string(text, "anchor");
         if (anchor.empty()) anchor = "pc";
+
+        {
+            std::lock_guard<std::mutex> lock(clients_mutex_);
+            client->width = w;
+            client->height = h;
+            client->fps = fps;
+            client->codec = codec;
+        }
 
         std::ostringstream ack;
         ack << "{\"type\":\"hello_ack\",\"server\":\"" << config_.server_name
@@ -956,6 +1038,45 @@ void WebServer::send_text_event(uint64_t client_id, const std::string& json) {
     if (client) {
         send_ws_frame(client, 0x01, reinterpret_cast<const uint8_t*>(json.data()), json.size());
     }
+}
+
+bool WebServer::disconnect_client(uint64_t client_id) {
+    std::shared_ptr<WsClientState> client;
+    {
+        std::lock_guard<std::mutex> lock(clients_mutex_);
+        const auto it = ws_clients_.find(client_id);
+        if (it == ws_clients_.end()) return false;
+        client = it->second;
+        if (client->codec == "h264" && !client->peer_ip.empty()) {
+            paused_ips_.insert(client->peer_ip);
+        }
+    }
+    if (!client) return false;
+    const std::string bye = "{\"type\":\"server_disconnect\"}";
+    send_ws_frame(client, 0x01, reinterpret_cast<const uint8_t*>(bye.data()), bye.size());
+    send_ws_frame(client, 0x08, nullptr, 0);
+    if (client->fd >= 0) {
+        ::shutdown(client->fd, SHUT_RDWR);
+    }
+    Logger::log(LogLevel::Info, "WebServer",
+                "Client #" + std::to_string(client_id) + " (" + client->peer_ip + ") manuell getrennt.");
+    return true;
+}
+
+size_t WebServer::disconnect_all_clients() {
+    std::vector<uint64_t> ids;
+    {
+        std::lock_guard<std::mutex> lock(clients_mutex_);
+        ids.reserve(ws_clients_.size());
+        for (const auto& [cid, _] : ws_clients_) {
+            ids.push_back(cid);
+        }
+    }
+    size_t count = 0;
+    for (const auto cid : ids) {
+        if (disconnect_client(cid)) ++count;
+    }
+    return count;
 }
 
 bool WebServer::send_ws_frame(const std::shared_ptr<WsClientState>& client, uint8_t opcode, const uint8_t* data,

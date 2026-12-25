@@ -818,6 +818,9 @@
         hudAudioBtn.classList.toggle("hidden", !audioBeta);
         if (audioBeta) startAudioStream();
       }
+    } else if (msg.type === "server_disconnect") {
+      disconnect();
+      setStatus("ok", "Vom PC getrennt");
     } else if (msg.type === "cursor_state") {
       if (msg.present) {
         closeSpotifyDrawer();
