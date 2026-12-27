@@ -754,9 +754,9 @@
     ws.onopen = () => {
       const { width, height } = currentResolution();
       const urlPin = new URLSearchParams(window.location.search).get("pin") || localStorage.getItem("glassdesk_pin") || "";
-      const codecSel = $("opt-codec") ? $("opt-codec").value : "auto";
+      const codecSel = $("opt-codec") ? $("opt-codec").value : "jpeg";
       const canWebCodecs = (typeof window.VideoDecoder === "function" && typeof window.EncodedVideoChunk === "function");
-      const chosenCodec = (codecSel === "h264" && canWebCodecs) || (codecSel === "auto" && canWebCodecs) ? "h264" : "jpeg";
+      const chosenCodec = (codecSel === "h264" && canWebCodecs) ? "h264" : "jpeg";
       ws.send(JSON.stringify({
         type: "hello",
         width,
@@ -911,7 +911,8 @@
       error: () => { h264NeedsKey = true; },
     });
     h264Decoder.configure({
-      codec: "avc1.42E01F",
+      codec: "avc1.42E02A",
+      avc: { format: "annexb" },
       optimizeForLatency: true,
       hardwareAcceleration: "prefer-hardware",
     });
