@@ -367,6 +367,30 @@ std::string SystemMonitor::detect_lan_ip() {
     return out;
 }
 
+namespace {
+std::string find_display_layout_script() {
+    for (const char* p : {
+             "/home/manu/.gemini/antigravity/scratch/manu-second-screen/scripts/display_layout.py",
+             "./scripts/display_layout.py",
+             "../scripts/display_layout.py",
+             "/usr/share/glassdesk/scripts/display_layout.py"}) {
+        if (std::filesystem::exists(p)) return p;
+    }
+    return {};
+}
+}  // namespace
+
+std::string SystemMonitor::detect_desktop_env() {
+    const std::string script = find_display_layout_script();
+    if (!script.empty()) {
+        std::string out = run_capture(("python3 \"" + script + "\" desktop 2>/dev/null").c_str());
+        while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' ')) out.pop_back();
+        if (!out.empty()) return out;
+    }
+    const char* de = std::getenv("XDG_CURRENT_DESKTOP");
+    return (de && *de) ? std::string(de) : "Linux";
+}
+
 MediaState SystemMonitor::media_snapshot() {
     std::lock_guard<std::mutex> lock(mutex_);
     MediaState m;
@@ -783,6 +807,14 @@ bool SystemMonitor::dock_virtual_monitor(const std::string& position, size_t slo
 
 std::string SystemMonitor::monitors_json() {
     const std::string out = run_capture("gdctl show 2>/dev/null");
+    if (out.empty()) {
+        const std::string script = find_display_layout_script();
+        if (!script.empty()) {
+            std::string json = run_capture(("python3 \"" + script + "\" monitors 2>/dev/null").c_str());
+            if (!json.empty() && json.front() == '[') return json;
+        }
+        return "[]";
+    }
     struct Mon {
         std::string conn;
         std::string product;
@@ -886,6 +918,14 @@ bool SystemMonitor::apply_layout_coords(const std::string& spec) {
     // Format: "HDMI-1:0,0;Meta-0:1920,0;Meta-1:0,1080"
     if (spec.empty()) return false;
     const std::string out = run_capture("gdctl show 2>/dev/null");
+    if (out.empty()) {
+        const std::string script = find_display_layout_script();
+        if (!script.empty()) {
+            spawn_detached({"python3", script.c_str(), "coords", spec.c_str()});
+            return true;
+        }
+        return false;
+    }
     std::unordered_map<std::string, std::string> modes;
     std::string primary_conn;
     std::string cur_conn;
@@ -965,6 +1005,14 @@ bool SystemMonitor::apply_layout_coords(const std::string& spec) {
 
 bool SystemMonitor::apply_layout_preset(const std::string& preset) {
     const std::string out = run_capture("gdctl show 2>/dev/null");
+    if (out.empty()) {
+        const std::string script = find_display_layout_script();
+        if (!script.empty()) {
+            spawn_detached({"python3", script.c_str(), "preset", preset.c_str()});
+            return true;
+        }
+        return false;
+    }
     struct Mon { std::string conn, mode; };
     Mon primary;
     std::vector<Mon> vms;

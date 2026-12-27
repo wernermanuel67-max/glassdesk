@@ -113,6 +113,7 @@ int main(int argc, char* argv[]) {
     web_cbs.on_layout_coords_requested = [](const std::string& s) { return mss::SystemMonitor::apply_layout_coords(s); };
     web_cbs.on_pc_mute_requested = [](bool mute) { return mss::SystemMonitor::set_pc_mute(mute); };
     web_cbs.on_lan_ip_requested = []() { return mss::SystemMonitor::detect_lan_ip(); };
+    web_cbs.on_desktop_env_requested = []() { return mss::SystemMonitor::detect_desktop_env(); };
     web_cbs.on_cover_path_requested = [&]() { return sys_monitor.current_local_cover_path(); };
     web_cbs.on_seek_requested = [](double sec) { return mss::SystemMonitor::set_media_position(sec); };
     web_cbs.on_volume_requested = [](int pct) { return mss::SystemMonitor::set_volume_percent(pct); };

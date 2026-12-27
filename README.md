@@ -33,6 +33,25 @@ flowchart LR
 
 ---
 
+## Supported Linux Desktops (Top 10)
+
+GlassDesk auto-detects your active desktop environment (`scripts/display_layout.py`) and uses its native display & portal backend:
+
+| # | Desktop Environment / WM | Session | Virtual Monitor / Capture | Layout & Drag-&-Drop Backend |
+|---:|---|---|---|---|
+| 1 | **GNOME** (45–51+) | Wayland | `xdg-desktop-portal-gnome` (`ScreenCast VIRTUAL`) | `gdctl` |
+| 2 | **KDE Plasma** (5 / 6) | Wayland / X11 | `xdg-desktop-portal-kde` (`ScreenCast VIRTUAL`) | `kscreen-doctor` |
+| 3 | **Hyprland** | Wayland | `xdg-desktop-portal-hyprland` + `hyprctl output create headless` | `hyprctl` |
+| 4 | **Sway** | Wayland | `xdg-desktop-portal-wlr` + `swaymsg create_output` | `swaymsg` |
+| 5 | **COSMIC** (Pop!_OS) | Wayland | `xdg-desktop-portal-cosmic` | `cosmic-randr` |
+| 6 | **Cinnamon** (Linux Mint) | X11 / Wayland | Portal / X11 | `xrandr` |
+| 7 | **XFCE** | X11 | Portal / X11 | `xrandr` |
+| 8 | **MATE** | X11 | Portal / X11 | `xrandr` |
+| 9 | **LXQt** | X11 / Wayland | Portal / wlroots | `xrandr` / `wlr-randr` |
+| 10 | **Budgie / i3 / Wayfire / Labwc / Niri** | X11 / Wayland | Portal / wlroots | `xrandr` / `wlr-randr` |
+
+---
+
 ## Key Features (v2.0)
 
 - **True Extended Desktop (Multi-Monitor):** Creates native virtual displays via GNOME XDG Desktop Portal (`ScreenCast VIRTUAL` + `RemoteDesktop`) on Linux and DXGI/IddCx on Windows 11.

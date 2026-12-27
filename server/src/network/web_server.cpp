@@ -390,11 +390,13 @@ void WebServer::handle_connection(int client_fd, const std::string& peer_ip) {
             pin_copy = pairing_pin_;
         }
         const std::string lan_ip = callbacks_.on_lan_ip_requested ? callbacks_.on_lan_ip_requested() : "127.0.0.1";
+        const std::string desktop_env = callbacks_.on_desktop_env_requested ? callbacks_.on_desktop_env_requested() : "Linux";
         std::ostringstream body_ss;
         body_ss << "{\"monitors\":" << mons
                 << ",\"clients\":" << clients_ss.str()
                 << ",\"paused_ips\":" << paused_ss.str()
                 << ",\"connected_clients\":" << ws_count
+                << ",\"desktop\":\"" << desktop_env << "\""
                 << ",\"lan_ip\":\"" << lan_ip << "\""
                 << ",\"port\":" << bound_port_.load()
                 << ",\"tv_audio\":" << (tv_audio_enabled_.load() ? "true" : "false")

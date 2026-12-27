@@ -44,6 +44,7 @@ struct WebCallbacks {
     std::function<bool(const std::string& spec)> on_layout_coords_requested;
     std::function<bool(bool mute)> on_pc_mute_requested;
     std::function<std::string()> on_lan_ip_requested;
+    std::function<std::string()> on_desktop_env_requested;
     std::function<std::string()> on_cover_path_requested;
     std::function<bool(double seconds)> on_seek_requested;
     std::function<bool(int percent)> on_volume_requested;

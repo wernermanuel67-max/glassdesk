@@ -111,6 +111,9 @@
       if (!res.ok) return;
       const d = await res.json();
       $("ctrl-clients").textContent = `${d.connected_clients || 0} verbunden`;
+      if (d.desktop && $("ctrl-sub")) {
+        $("ctrl-sub").textContent = `Zentrale Steuerung · ${d.desktop}`;
+      }
 
       // Audio Toggles & Gains
       tvAudioOn = !!d.tv_audio;
