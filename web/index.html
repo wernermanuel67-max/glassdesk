@@ -246,6 +246,14 @@
             <option value="88">Hoch</option>
           </select>
         </label>
+        <label class="row">
+          <span>Video-Codec</span>
+          <select id="opt-codec">
+            <option value="auto" selected>Auto (H.264 / MJPEG)</option>
+            <option value="jpeg">MJPEG (Kompatibel)</option>
+            <option value="h264">H.264 (WebCodecs / Ultra-Spar)</option>
+          </select>
+        </label>
       </section>
 
       <section class="card">
@@ -288,7 +296,7 @@
             <option value="en">English</option>
           </select>
         </label>
-        <div class="row"><span>Version</span><span class="row-sub">1.2.0 (GlassDesk)</span></div>
+        <div class="row"><span>Version</span><span class="row-sub">2.0.0 (GlassDesk)</span></div>
         <div class="row"><span data-i18n="hud_tip_label">HUD im Monitor</span><span class="row-sub" data-i18n="hud_tip">Maus oben / 3× tippen</span></div>
       </section>
     </main>
@@ -317,10 +325,13 @@
       <span id="hud-latency" class="mono muted">– ms</span>
       <span class="sep"></span>
       <button id="hud-spotify-btn" class="hud-btn">Spotify</button>
+      <button id="hud-kb-btn" class="hud-btn">Tastatur</button>
       <button id="hud-audio-btn" class="hud-btn hidden">Audio: Aus</button>
       <button id="hud-hide-btn" class="hud-btn">Ausblenden</button>
       <button id="hud-disconnect-btn" class="hud-btn danger">Trennen</button>
     </div>
+    <input id="kb-proxy" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+           style="position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;" aria-hidden="true">
 
     <!-- In-Monitor Spotify Overlay Drawer (Zweitmonitor + Spotify gleichzeitig!) -->
     <div id="hud-spotify-drawer" class="hidden">

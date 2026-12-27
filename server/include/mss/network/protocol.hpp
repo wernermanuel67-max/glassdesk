@@ -74,6 +74,8 @@ enum class InputEventType : uint8_t {
     PointerDown = 1,
     PointerUp = 2,
     Scroll = 3,
+    KeyDown = 4,
+    KeyUp = 5,
 };
 
 struct InputEventMessage {
@@ -83,6 +85,7 @@ struct InputEventMessage {
     uint16_t y_norm = 0;      // 0..65535 normalized screen coordinate
     int16_t scroll_dx = 0;
     int16_t scroll_dy = 0;
+    uint32_t keysym = 0;      // X11 keysym for KeyDown / KeyUp
 };
 
 // UDP Video Packet Header (24 bytes, Big-Endian)

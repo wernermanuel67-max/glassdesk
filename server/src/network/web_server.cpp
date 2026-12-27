@@ -989,6 +989,8 @@ void WebServer::handle_ws_text(uint64_t client_id, const std::shared_ptr<WsClien
         if (kind == "down") evt.type = proto::InputEventType::PointerDown;
         else if (kind == "up") evt.type = proto::InputEventType::PointerUp;
         else if (kind == "scroll") evt.type = proto::InputEventType::Scroll;
+        else if (kind == "keydown") evt.type = proto::InputEventType::KeyDown;
+        else if (kind == "keyup") evt.type = proto::InputEventType::KeyUp;
         else evt.type = proto::InputEventType::PointerMove;
 
         evt.button = static_cast<uint8_t>(std::clamp(json_get_number(text, "btn", 1.0), 1.0, 3.0));
@@ -998,6 +1000,7 @@ void WebServer::handle_ws_text(uint64_t client_id, const std::shared_ptr<WsClien
         evt.y_norm = static_cast<uint16_t>(ny * 65535.0);
         evt.scroll_dx = static_cast<int16_t>(json_get_number(text, "dx", 0.0));
         evt.scroll_dy = static_cast<int16_t>(json_get_number(text, "dy", 0.0));
+        evt.keysym = static_cast<uint32_t>(std::max(0.0, json_get_number(text, "keysym", 0.0)));
 
         if (callbacks_.on_input_event) {
             callbacks_.on_input_event(client_id, evt);

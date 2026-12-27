@@ -166,7 +166,7 @@ bool LinuxPortalDisplay::create(uint32_t width, uint32_t height, uint16_t fps) {
         }
         session_handle_ = it_sess->second.get<std::string>();
 
-        // 2. RemoteDesktop.SelectDevices (Pointer=2 | Touchscreen=4 => 6)
+        // 2. RemoteDesktop.SelectDevices (Keyboard=1 | Pointer=2 | Touchscreen=4 => 7)
         // Note: xdg-desktop-portal-gnome rejects persist_mode on RemoteDesktop sessions.
         const std::string dev_tok = make_token("dev");
         const std::string dev_req_path = "/org/freedesktop/portal/desktop/request/" + sender + "/" + dev_tok;
@@ -174,7 +174,7 @@ bool LinuxPortalDisplay::create(uint32_t width, uint32_t height, uint16_t fps) {
         auto dev_resp = call_portal_request(*connection_, dev_req_path, [&]() {
             std::map<std::string, sdbus::Variant> opts;
             opts["handle_token"] = sdbus::Variant(dev_tok);
-            opts["types"] = sdbus::Variant(static_cast<uint32_t>(2 | 4));
+            opts["types"] = sdbus::Variant(static_cast<uint32_t>(1 | 2 | 4));
             sdbus::ObjectPath req_handle;
             portal_proxy_->callMethod("SelectDevices")
                 .onInterface(kRemoteDesktopIface)
@@ -362,6 +362,24 @@ void LinuxPortalDisplay::inject_input(const proto::InputEventMessage& event) {
                         .onInterface(kRemoteDesktopIface)
                         .withArguments(sdbus::ObjectPath{session_handle_}, opts, static_cast<uint32_t>(1),
                                        static_cast<int32_t>(event.scroll_dx));
+                }
+                break;
+
+            case proto::InputEventType::KeyDown:
+                if (event.keysym != 0) {
+                    portal_proxy_->callMethod("NotifyKeyboardKeysym")
+                        .onInterface(kRemoteDesktopIface)
+                        .withArguments(sdbus::ObjectPath{session_handle_}, opts, static_cast<int32_t>(event.keysym),
+                                       static_cast<uint32_t>(1));
+                }
+                break;
+
+            case proto::InputEventType::KeyUp:
+                if (event.keysym != 0) {
+                    portal_proxy_->callMethod("NotifyKeyboardKeysym")
+                        .onInterface(kRemoteDesktopIface)
+                        .withArguments(sdbus::ObjectPath{session_handle_}, opts, static_cast<int32_t>(event.keysym),
+                                       static_cast<uint32_t>(0));
                 }
                 break;
         }

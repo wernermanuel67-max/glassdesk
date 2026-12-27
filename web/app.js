@@ -754,12 +754,17 @@
     ws.onopen = () => {
       const { width, height } = currentResolution();
       const urlPin = new URLSearchParams(window.location.search).get("pin") || localStorage.getItem("glassdesk_pin") || "";
+      const codecSel = $("opt-codec") ? $("opt-codec").value : "auto";
+      const canWebCodecs = (typeof window.VideoDecoder === "function" && typeof window.EncodedVideoChunk === "function");
+      const chosenCodec = (codecSel === "h264" && canWebCodecs) || (codecSel === "auto" && canWebCodecs) ? "h264" : "jpeg";
       ws.send(JSON.stringify({
         type: "hello",
         width,
         height,
         fps: (isKioskMode && kioskFps) ? kioskFps : (Number(optFps.value) || 60),
         quality: (isKioskMode && kioskQuality) ? kioskQuality : (Number(optQuality.value) || 75),
+        codec: chosenCodec,
+        bitrate: 6000,
         dock: (optDock && optDock.value) || "right",
         anchor: savedAnchor || "pc",
         pin: urlPin,
@@ -873,15 +878,131 @@
     }
   }
 
+  let h264Decoder = null;
+  let h264NeedsKey = true;
+
+  function ensureH264Decoder() {
+    if (h264Decoder && h264Decoder.state !== "closed") return h264Decoder;
+    if (typeof window.VideoDecoder !== "function") return null;
+    h264NeedsKey = true;
+    h264Decoder = new VideoDecoder({
+      output: (frame) => {
+        if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+          canvas.width = frame.displayWidth;
+          canvas.height = frame.displayHeight;
+        }
+        ctx.drawImage(frame, 0, 0);
+        frame.close();
+        if (totalFrames === 0) {
+          monitorWaiting.classList.add("hidden");
+          setTimeout(applyDockPosition, 600);
+        }
+        totalFrames++;
+        framesThisSec++;
+        const now = performance.now();
+        if (now - lastFpsTick >= 1000) {
+          const fpsText = `${framesThisSec} FPS`;
+          hudFps.textContent = fpsText;
+          diagFps.textContent = fpsText;
+          framesThisSec = 0;
+          lastFpsTick = now;
+        }
+      },
+      error: () => { h264NeedsKey = true; },
+    });
+    h264Decoder.configure({
+      codec: "avc1.42E01F",
+      optimizeForLatency: true,
+      hardwareAcceleration: "prefer-hardware",
+    });
+    return h264Decoder;
+  }
+
   function handleBinaryFrame(buffer) {
     const view = new DataView(buffer);
     if (buffer.byteLength <= 12) return;
-    if (view.getUint8(0) !== 0x4d || view.getUint8(1) !== 0x53 ||
-        view.getUint8(2) !== 0x53 || view.getUint8(3) !== 0x4a) return;
+    const m0 = view.getUint8(0), m1 = view.getUint8(1), m2 = view.getUint8(2), m3 = view.getUint8(3);
+    // H.264 Annex-B ('MSSH') via WebCodecs
+    if (m0 === 0x4d && m1 === 0x53 && m2 === 0x53 && m3 === 0x48) {
+      const dec = ensureH264Decoder();
+      if (!dec) return;
+      const isKey = (view.getUint8(4) & 1) !== 0;
+      if (h264NeedsKey && !isKey) return;
+      h264NeedsKey = false;
+      try {
+        dec.decode(new EncodedVideoChunk({
+          type: isKey ? "key" : "delta",
+          timestamp: Math.round(performance.now() * 1000),
+          data: new Uint8Array(buffer, 12),
+        }));
+      } catch (_) { h264NeedsKey = true; }
+      return;
+    }
+    // MJPEG ('MSSJ')
+    if (m0 !== 0x4d || m1 !== 0x53 || m2 !== 0x53 || m3 !== 0x4a) return;
     const blob = new Blob([new Uint8Array(buffer, 12)], { type: "image/jpeg" });
     if (decoding) { pendingBlob = blob; return; }
     renderBlob(blob);
   }
+
+  // On-screen & physical keyboard forwarding (X11 Keysyms -> GNOME RemoteDesktop Portal)
+  const KEY_TO_KEYSYM = {
+    Backspace: 0xff08, Tab: 0xff09, Enter: 0xff0d, Escape: 0xff1b, Delete: 0xffff,
+    Home: 0xff50, ArrowLeft: 0xff51, ArrowUp: 0xff52, ArrowRight: 0xff53, ArrowDown: 0xff54,
+    PageUp: 0xff55, PageDown: 0xff56, End: 0xff57,
+    Shift: 0xffe1, Control: 0xffe3, Alt: 0xffe9, Meta: 0xffeb,
+    " ": 0x0020,
+  };
+  function keyToKeysym(key) {
+    if (KEY_TO_KEYSYM[key]) return KEY_TO_KEYSYM[key];
+    if (key && key.length === 1) {
+      const cp = key.codePointAt(0);
+      if (cp >= 0x20 && cp <= 0xff) return cp;
+      if (cp > 0xff) return 0x01000000 | cp;
+    }
+    return 0;
+  }
+  function sendKey(kind, keysym) {
+    if (!keysym || !ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ type: "input", kind, keysym }));
+  }
+  const hudKbBtn = $("hud-kb-btn");
+  const kbProxy = $("kb-proxy");
+  if (hudKbBtn && kbProxy) {
+    hudKbBtn.addEventListener("click", () => {
+      kbProxy.value = "";
+      kbProxy.focus();
+    });
+    kbProxy.addEventListener("input", () => {
+      const val = kbProxy.value;
+      kbProxy.value = "";
+      for (const ch of val) {
+        const ks = keyToKeysym(ch);
+        if (ks) { sendKey("keydown", ks); sendKey("keyup", ks); }
+      }
+    });
+  }
+  window.addEventListener("keydown", (e) => {
+    if (monitorView.classList.contains("hidden")) return;
+    if (document.activeElement && document.activeElement.id === "dr-search-input") return;
+    const ks = keyToKeysym(e.key);
+    if (ks) {
+      if (document.activeElement !== kbProxy || e.key.length > 1) {
+        sendKey("keydown", ks);
+        if (e.key === "Backspace" || e.key === "Tab" || e.key === "Enter" || e.key.startsWith("Arrow")) {
+          e.preventDefault();
+        }
+      }
+    }
+  });
+  window.addEventListener("keyup", (e) => {
+    if (monitorView.classList.contains("hidden")) return;
+    if (document.activeElement && document.activeElement.id === "dr-search-input") return;
+    const ks = keyToKeysym(e.key);
+    if (ks && (document.activeElement !== kbProxy || e.key.length > 1)) {
+      sendKey("keyup", ks);
+    }
+  });
 
   function decodeViaImage(blob) {
     return new Promise((resolve, reject) => {
