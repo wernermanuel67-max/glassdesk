@@ -1,0 +1,35 @@
+# Maintainer: Manuel Werner <wernermanuel67@gmail.com>
+pkgname=glassdesk-git
+pkgver=2.0.0
+pkgrel=1
+pkgdesc="Turn any iPad, tablet, or Raspberry Pi into a true extended virtual monitor with TV/iPad audio & Spotify HUD"
+arch=('x86_64' 'aarch64')
+url="https://github.com/wernermanuel67-max/glassdesk"
+license=('MIT')
+depends=(
+  'openssl' 'libjpeg-turbo' 'x264' 'pipewire' 'sdbus-cpp' 'avahi'
+  'playerctl' 'wireplumber' 'libayatana-appindicator' 'python-gobject'
+)
+makedepends=('cmake' 'ninja' 'git' 'gtest')
+provides=('glassdesk')
+conflicts=('glassdesk')
+source=("git+${url}.git")
+sha256sums=('SKIP')
+
+build() {
+  cmake -S "${srcdir}/glassdesk/server" -B "${srcdir}/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
+  cmake --build "${srcdir}/build"
+}
+
+check() {
+  ctest --test-dir "${srcdir}/build" --output-on-failure
+}
+
+package() {
+  install -Dm755 "${srcdir}/build/mss_server" "${pkgdir}/usr/bin/glassdesk-server"
+  install -Dm755 "${srcdir}/glassdesk/scripts/glassdesk_tray.py" "${pkgdir}/usr/bin/glassdesk-tray"
+  install -Dm755 "${srcdir}/glassdesk/scripts/usb_bridge.sh" "${pkgdir}/usr/bin/glassdesk-usb"
+  install -dm755 "${pkgdir}/usr/share/glassdesk/web"
+  cp -r "${srcdir}/glassdesk/web/"* "${pkgdir}/usr/share/glassdesk/web/"
+  install -Dm644 "${srcdir}/glassdesk/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

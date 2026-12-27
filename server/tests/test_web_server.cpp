@@ -203,3 +203,51 @@ TEST(WebServerTest, SupportsMultipleSimultaneousWebSocketClients) {
     ::close(fd2);
     server.stop();
 }
+
+TEST(WebServerTest, ControlApiAudioGainAndPinEndpoints) {
+    mss::ServerConfig cfg;
+    cfg.bind_address = "127.0.0.1";
+    cfg.web_port = 0;
+
+    mss::net::WebCallbacks cbs;
+    cbs.on_lan_ip_requested = []() { return std::string("192.168.178.50"); };
+    cbs.on_monitors_requested = []() { return std::string(R"([{"connector":"HDMI-1","x":0,"y":0,"width":1920,"height":1080,"primary":true}])"); };
+
+    mss::net::WebServer server(cfg, "/tmp", std::move(cbs));
+    ASSERT_TRUE(server.start());
+    const uint16_t port = server.bound_port();
+    ASSERT_GT(port, 0);
+
+    auto http_req = [&](const std::string& method, const std::string& path) -> std::string {
+        int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (fd < 0) return {};
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(port);
+        ::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+        if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+            ::close(fd);
+            return {};
+        }
+        const std::string req = method + " " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+        ::send(fd, req.data(), req.size(), 0);
+        std::string resp;
+        char buf[1024];
+        ssize_t n;
+        while ((n = ::recv(fd, buf, sizeof(buf), 0)) > 0) resp.append(buf, static_cast<size_t>(n));
+        ::close(fd);
+        return resp;
+    };
+
+    EXPECT_NE(http_req("POST", "/api/pin?enabled=1").find("\"pin_required\":true"), std::string::npos);
+    EXPECT_NE(http_req("POST", "/api/audio-gain?target=tv&val=125").find("\"val\":125"), std::string::npos);
+    EXPECT_NE(http_req("POST", "/api/ipad-audio?on=1").find("\"ipad_audio\":true"), std::string::npos);
+
+    const std::string dev = http_req("GET", "/api/devices");
+    EXPECT_NE(dev.find("\"lan_ip\":\"192.168.178.50\""), std::string::npos);
+    EXPECT_NE(dev.find("\"pin_required\":true"), std::string::npos);
+    EXPECT_NE(dev.find("\"tv_volume\":125"), std::string::npos);
+    EXPECT_NE(dev.find("\"ipad_audio\":true"), std::string::npos);
+
+    server.stop();
+}
