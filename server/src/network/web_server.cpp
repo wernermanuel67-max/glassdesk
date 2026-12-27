@@ -21,6 +21,8 @@
 
 #include "mss/core/logger.hpp"
 
+#include <random>
+
 namespace mss::net {
 
 namespace {
@@ -131,10 +133,19 @@ double json_get_number(const std::string& json, const std::string& key, double f
     }
 }
 
+std::string generate_pin_4() {
+    std::random_device rd;
+    std::uniform_int_distribution<int> dist(1000, 9999);
+    return std::to_string(dist(rd));
+}
+
 }  // namespace
 
 WebServer::WebServer(ServerConfig config, std::filesystem::path web_root, WebCallbacks callbacks)
-    : config_(std::move(config)), web_root_(std::move(web_root)), callbacks_(std::move(callbacks)) {}
+    : config_(std::move(config)),
+      web_root_(std::move(web_root)),
+      callbacks_(std::move(callbacks)),
+      pairing_pin_(generate_pin_4()) {}
 
 WebServer::~WebServer() {
     stop();
@@ -373,13 +384,26 @@ void WebServer::handle_connection(int client_fd, const std::string& peer_ip) {
             }
             paused_ss << "]";
         }
+        std::string pin_copy;
+        {
+            std::lock_guard<std::mutex> lock(clients_mutex_);
+            pin_copy = pairing_pin_;
+        }
+        const std::string lan_ip = callbacks_.on_lan_ip_requested ? callbacks_.on_lan_ip_requested() : "127.0.0.1";
         std::ostringstream body_ss;
         body_ss << "{\"monitors\":" << mons
                 << ",\"clients\":" << clients_ss.str()
                 << ",\"paused_ips\":" << paused_ss.str()
                 << ",\"connected_clients\":" << ws_count
+                << ",\"lan_ip\":\"" << lan_ip << "\""
+                << ",\"port\":" << bound_port_.load()
                 << ",\"tv_audio\":" << (tv_audio_enabled_.load() ? "true" : "false")
-                << ",\"ipad_audio\":" << (ipad_audio_enabled_.load() ? "true" : "false") << "}";
+                << ",\"ipad_audio\":" << (ipad_audio_enabled_.load() ? "true" : "false")
+                << ",\"tv_volume\":" << tv_audio_volume_.load()
+                << ",\"ipad_volume\":" << ipad_audio_volume_.load()
+                << ",\"auto_mute_pc\":" << (auto_mute_pc_on_tv_.load() ? "true" : "false")
+                << ",\"pin_required\":" << (pin_required_.load() ? "true" : "false")
+                << ",\"pin\":\"" << pin_copy << "\"}";
         const std::string body = body_ss.str();
         std::ostringstream oss;
         oss << "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n"
@@ -428,10 +452,67 @@ void WebServer::handle_connection(int client_fd, const std::string& peer_ip) {
     }
     if (path.rfind("/api/tv-audio?", 0) == 0) {
         const std::string on = query_param(path, "on");
-        tv_audio_enabled_.store(on == "1" || on == "true");
+        const bool enabled = (on == "1" || on == "true");
+        tv_audio_enabled_.store(enabled);
+        if (auto_mute_pc_on_tv_.load() && callbacks_.on_pc_mute_requested) {
+            callbacks_.on_pc_mute_requested(enabled);
+        }
         Logger::log(LogLevel::Info, "AudioStream",
-                    std::string("TV-Audio (HDMI Pi 3): ") + (tv_audio_enabled_.load() ? "AN" : "AUS"));
-        const std::string body = std::string("{\"tv_audio\":") + (tv_audio_enabled_.load() ? "true" : "false") + "}";
+                    std::string("TV-Audio (HDMI Pi 3): ") + (enabled ? "AN" : "AUS"));
+        const std::string body = std::string("{\"tv_audio\":") + (enabled ? "true" : "false") + "}";
+        const std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                                 std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
+    if (path.rfind("/api/audio-gain?", 0) == 0) {
+        const std::string target = query_param(path, "target");
+        int val = 100;
+        try { val = std::clamp(std::stoi(query_param(path, "val")), 0, 150); } catch (...) {}
+        if (target == "ipad") ipad_audio_volume_.store(val);
+        else tv_audio_volume_.store(val);
+        const std::string body = "{\"ok\":true,\"val\":" + std::to_string(val) + "}";
+        const std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                                 std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
+    if (path.rfind("/api/auto-mute?", 0) == 0) {
+        const std::string on = query_param(path, "on");
+        const bool enabled = (on == "1" || on == "true");
+        auto_mute_pc_on_tv_.store(enabled);
+        if (enabled && tv_audio_enabled_.load() && callbacks_.on_pc_mute_requested) {
+            callbacks_.on_pc_mute_requested(true);
+        }
+        const std::string body = std::string("{\"auto_mute_pc\":") + (enabled ? "true" : "false") + "}";
+        const std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                                 std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
+    if (path.rfind("/api/pin", 0) == 0) {
+        const std::string en = query_param(path, "enabled");
+        const std::string regen = query_param(path, "regen");
+        if (!en.empty()) pin_required_.store(en == "1" || en == "true");
+        std::string pin_copy;
+        {
+            std::lock_guard<std::mutex> lock(clients_mutex_);
+            if (regen == "1" || regen == "true") pairing_pin_ = generate_pin_4();
+            pin_copy = pairing_pin_;
+        }
+        Logger::log(LogLevel::Info, "Security",
+                    std::string("Pairing-PIN ") + (pin_required_.load() ? ("AKTIV (" + pin_copy + ")") : "AUS"));
+        const std::string body = std::string("{\"pin_required\":") + (pin_required_.load() ? "true" : "false") +
+                                 ",\"pin\":\"" + pin_copy + "\"}";
+        const std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                                 std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+        send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
+        return;
+    }
+    if (path.rfind("/api/layout-coords?", 0) == 0) {
+        const std::string spec = query_param(path, "spec");
+        const bool ok = callbacks_.on_layout_coords_requested ? callbacks_.on_layout_coords_requested(spec) : false;
+        const std::string body = std::string("{\"ok\":") + (ok ? "true" : "false") + "}";
         const std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
                                  std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
         send_all(client_fd, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
@@ -630,7 +711,7 @@ void WebServer::serve_http_file(int client_fd, const std::string& req_path) {
     oss << "HTTP/1.1 200 OK\r\n"
         << "Content-Type: " << mime_type_for(file_path) << "\r\n"
         << "Content-Length: " << body.size() << "\r\n"
-        << "Cache-Control: no-cache\r\n"
+        << "Cache-Control: no-store\r\n"
         << "Connection: close\r\n\r\n";
     const std::string header = oss.str();
     send_all(client_fd, reinterpret_cast<const uint8_t*>(header.data()), header.size());
@@ -784,6 +865,19 @@ void WebServer::handle_audio_websocket(int client_fd, const std::string& peer_ip
                 continue;
             }
 
+            // Apply per-target software volume gain (0..150%) directly to S16_LE PCM samples
+            const int vol_pct = is_ipad ? ipad_audio_volume_.load(std::memory_order_relaxed)
+                                        : tv_audio_volume_.load(std::memory_order_relaxed);
+            if (vol_pct != 100) {
+                const float gain = static_cast<float>(vol_pct) / 100.0f;
+                auto* samples = reinterpret_cast<int16_t*>(pcm.data());
+                const size_t n_samples = got / sizeof(int16_t);
+                for (size_t i = 0; i < n_samples; ++i) {
+                    const float scaled = static_cast<float>(samples[i]) * gain;
+                    samples[i] = static_cast<int16_t>(std::clamp(scaled, -32768.0f, 32767.0f));
+                }
+            }
+
             // Send directly as binary WebSocket frame (single thread owns client_fd)
             uint8_t hdr[4] = {
                 0x82,  // FIN + Binary
@@ -815,6 +909,22 @@ void WebServer::handle_ws_text(uint64_t client_id, const std::shared_ptr<WsClien
         const int quality = static_cast<int>(std::clamp(json_get_number(text, "quality", 75.0), 30.0, 95.0));
         std::string codec = json_get_string(text, "codec");
         if (codec != "h264") codec = "jpeg";
+
+        if (pin_required_.load() && codec != "h264") {
+            const std::string supplied_pin = json_get_string(text, "pin");
+            std::string expected_pin;
+            {
+                std::lock_guard<std::mutex> lock(clients_mutex_);
+                expected_pin = pairing_pin_;
+            }
+            if (supplied_pin != expected_pin) {
+                const std::string err = "{\"type\":\"auth_error\",\"reason\":\"invalid_pin\"}";
+                send_ws_frame(client, 0x01, reinterpret_cast<const uint8_t*>(err.data()), err.size());
+                ::shutdown(client->fd, SHUT_RDWR);
+                Logger::log(LogLevel::Warn, "Security", "Verbindung von " + peer_ip + " abgelehnt (falsche PIN).");
+                return;
+            }
+        }
         const uint32_t bitrate = static_cast<uint32_t>(std::clamp(json_get_number(text, "bitrate", 3500.0), 500.0, 25000.0));
         std::string dock = json_get_string(text, "dock");
         if (dock.empty()) dock = "right";

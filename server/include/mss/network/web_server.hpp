@@ -41,6 +41,9 @@ struct WebCallbacks {
     std::function<std::string()> on_mixer_requested;
     std::function<std::string()> on_monitors_requested;
     std::function<bool(const std::string& preset)> on_layout_preset_requested;
+    std::function<bool(const std::string& spec)> on_layout_coords_requested;
+    std::function<bool(bool mute)> on_pc_mute_requested;
+    std::function<std::string()> on_lan_ip_requested;
     std::function<std::string()> on_cover_path_requested;
     std::function<bool(double seconds)> on_seek_requested;
     std::function<bool(int percent)> on_volume_requested;
@@ -112,7 +115,12 @@ private:
     std::atomic<uint64_t> next_client_id_{1};
     std::atomic<bool> tv_audio_enabled_{true};
     std::atomic<bool> ipad_audio_enabled_{false};
+    std::atomic<int> tv_audio_volume_{100};
+    std::atomic<int> ipad_audio_volume_{100};
+    std::atomic<bool> auto_mute_pc_on_tv_{false};
+    std::atomic<bool> pin_required_{false};
     std::mutex clients_mutex_;
+    std::string pairing_pin_;
     std::unordered_map<uint64_t, std::shared_ptr<WsClientState>> ws_clients_;
     std::unordered_set<std::string> paused_ips_;
 };

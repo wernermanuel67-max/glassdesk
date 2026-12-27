@@ -753,6 +753,7 @@
 
     ws.onopen = () => {
       const { width, height } = currentResolution();
+      const urlPin = new URLSearchParams(window.location.search).get("pin") || localStorage.getItem("glassdesk_pin") || "";
       ws.send(JSON.stringify({
         type: "hello",
         width,
@@ -761,6 +762,7 @@
         quality: (isKioskMode && kioskQuality) ? kioskQuality : (Number(optQuality.value) || 75),
         dock: (optDock && optDock.value) || "right",
         anchor: savedAnchor || "pc",
+        pin: urlPin,
       }));
       startPing();
     };
@@ -838,6 +840,15 @@
     } else if (msg.type === "ipad_audio") {
       if (msg.enabled) startAudioStream();
       else stopAudioStream();
+    } else if (msg.type === "auth_error") {
+      disconnect();
+      const entered = window.prompt("GlassDesk Pairing-PIN (4-stellig, siehe PC Control App):");
+      if (entered && entered.trim()) {
+        localStorage.setItem("glassdesk_pin", entered.trim());
+        connect();
+      } else {
+        setStatus("err", "PIN erforderlich");
+      }
     } else if (msg.type === "server_disconnect") {
       disconnect();
       setStatus("ok", "Vom PC getrennt");

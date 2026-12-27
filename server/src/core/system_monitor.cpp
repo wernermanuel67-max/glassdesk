@@ -12,6 +12,7 @@
 #include <map>
 #include <sstream>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include "mss/core/logger.hpp"
@@ -352,6 +353,18 @@ bool SystemMonitor::set_volume_percent(int percent) {
     const std::string val = std::to_string(percent) + "%";
     spawn_detached({"wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", val.c_str()});
     return true;
+}
+
+bool SystemMonitor::set_pc_mute(bool mute) {
+    spawn_detached({"wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", mute ? "1" : "0"});
+    return true;
+}
+
+std::string SystemMonitor::detect_lan_ip() {
+    std::string out = run_capture("ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i==\"src\") print $(i+1)}' | head -n1");
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' ')) out.pop_back();
+    if (out.empty()) out = "127.0.0.1";
+    return out;
 }
 
 MediaState SystemMonitor::media_snapshot() {
@@ -774,38 +787,81 @@ std::string SystemMonitor::monitors_json() {
         std::string conn;
         std::string product;
         std::string mode;
+        int x = 0;
+        int y = 0;
+        int width = 1920;
+        int height = 1080;
+        bool primary = false;
     };
     std::vector<Mon> mons;
     bool expecting_mode = false;
+    bool in_logical = false;
+    int cur_x = 0, cur_y = 0;
+    bool cur_primary = false;
 
     std::istringstream iss(out);
     std::string line;
     while (std::getline(iss, line)) {
-        if (line.find("Logical monitors:") != std::string::npos) break;
-        if (const auto pos = line.find("Monitor "); pos != std::string::npos) {
-            std::string rest = line.substr(pos + 8);
-            const auto sp = rest.find(' ');
-            std::string conn = (sp == std::string::npos) ? rest : rest.substr(0, sp);
-            mons.push_back({conn, "", ""});
-            expecting_mode = false;
-        } else if (!mons.empty() && line.find("Product:") != std::string::npos) {
-            const auto p = line.find("Product:");
-            std::string prod = line.substr(p + 8);
-            prod.erase(0, prod.find_first_not_of(" \t"));
-            mons.back().product = prod;
-        } else if (!mons.empty() && line.find("Current mode") != std::string::npos) {
-            expecting_mode = true;
-        } else if (expecting_mode && !mons.empty()) {
-            const auto x_pos = line.find('x');
-            const auto at_pos = line.find('@');
-            if (x_pos != std::string::npos && at_pos != std::string::npos && at_pos > x_pos) {
-                size_t start = x_pos;
-                while (start > 0 && std::isdigit(static_cast<unsigned char>(line[start - 1]))) --start;
-                size_t end = at_pos + 1;
-                while (end < line.size() && (std::isdigit(static_cast<unsigned char>(line[end])) || line[end] == '.')) ++end;
-                mons.back().mode = line.substr(start, end - start);
+        if (line.find("Logical monitors:") != std::string::npos) {
+            in_logical = true;
+            continue;
+        }
+        if (!in_logical) {
+            if (const auto pos = line.find("Monitor "); pos != std::string::npos) {
+                std::string rest = line.substr(pos + 8);
+                const auto sp = rest.find(' ');
+                std::string conn = (sp == std::string::npos) ? rest : rest.substr(0, sp);
+                mons.push_back({conn, "", "", 0, 0, 1920, 1080, false});
+                expecting_mode = false;
+            } else if (!mons.empty() && line.find("Product:") != std::string::npos) {
+                const auto p = line.find("Product:");
+                std::string prod = line.substr(p + 8);
+                prod.erase(0, prod.find_first_not_of(" \t"));
+                mons.back().product = prod;
+            } else if (!mons.empty() && line.find("Current mode") != std::string::npos) {
+                expecting_mode = true;
+            } else if (expecting_mode && !mons.empty()) {
+                const auto x_pos = line.find('x');
+                const auto at_pos = line.find('@');
+                if (x_pos != std::string::npos && at_pos != std::string::npos && at_pos > x_pos) {
+                    size_t start = x_pos;
+                    while (start > 0 && std::isdigit(static_cast<unsigned char>(line[start - 1]))) --start;
+                    size_t end = at_pos + 1;
+                    while (end < line.size() && (std::isdigit(static_cast<unsigned char>(line[end])) || line[end] == '.')) ++end;
+                    mons.back().mode = line.substr(start, end - start);
+                    try {
+                        mons.back().width = std::stoi(line.substr(start, x_pos - start));
+                        mons.back().height = std::stoi(line.substr(x_pos + 1, at_pos - x_pos - 1));
+                    } catch (...) {}
+                }
+                expecting_mode = false;
             }
-            expecting_mode = false;
+        } else {
+            if (const auto pos = line.find("Position:"); pos != std::string::npos) {
+                cur_x = 0;
+                cur_y = 0;
+                const auto lp = line.find('(', pos);
+                const auto cm = line.find(',', pos);
+                const auto rp = line.find(')', pos);
+                if (lp != std::string::npos && cm != std::string::npos && rp != std::string::npos) {
+                    try {
+                        cur_x = std::stoi(line.substr(lp + 1, cm - lp - 1));
+                        cur_y = std::stoi(line.substr(cm + 1, rp - cm - 1));
+                    } catch (...) {}
+                }
+            } else if (line.find("Primary:") != std::string::npos) {
+                cur_primary = (line.find("yes") != std::string::npos);
+            } else {
+                for (auto& m : mons) {
+                    if (line.find(m.conn + " ") != std::string::npos ||
+                        (line.size() >= m.conn.size() && line.compare(line.size() - m.conn.size(), m.conn.size(), m.conn) == 0)) {
+                        m.x = cur_x;
+                        m.y = cur_y;
+                        m.primary = cur_primary;
+                        break;
+                    }
+                }
+            }
         }
     }
 
@@ -815,10 +871,96 @@ std::string SystemMonitor::monitors_json() {
         if (i > 0) oss << ",";
         oss << "{\"connector\":\"" << json_escape(mons[i].conn) << "\""
             << ",\"product\":\"" << json_escape(mons[i].product) << "\""
-            << ",\"mode\":\"" << json_escape(mons[i].mode) << "\"}";
+            << ",\"mode\":\"" << json_escape(mons[i].mode) << "\""
+            << ",\"x\":" << mons[i].x
+            << ",\"y\":" << mons[i].y
+            << ",\"width\":" << mons[i].width
+            << ",\"height\":" << mons[i].height
+            << ",\"primary\":" << (mons[i].primary ? "true" : "false") << "}";
     }
     oss << "]";
     return oss.str();
+}
+
+bool SystemMonitor::apply_layout_coords(const std::string& spec) {
+    // Format: "HDMI-1:0,0;Meta-0:1920,0;Meta-1:0,1080"
+    if (spec.empty()) return false;
+    const std::string out = run_capture("gdctl show 2>/dev/null");
+    std::unordered_map<std::string, std::string> modes;
+    std::string primary_conn;
+    std::string cur_conn;
+    bool expecting_mode = false;
+    std::istringstream iss(out);
+    std::string line;
+    while (std::getline(iss, line)) {
+        if (line.find("Logical monitors:") != std::string::npos) break;
+        if (const auto pos = line.find("Monitor "); pos != std::string::npos) {
+            std::string rest = line.substr(pos + 8);
+            const auto sp = rest.find(' ');
+            cur_conn = (sp == std::string::npos) ? rest : rest.substr(0, sp);
+            expecting_mode = false;
+            if (cur_conn.rfind("Meta-", 0) != 0 && primary_conn.empty()) primary_conn = cur_conn;
+        } else if (line.find("Current mode") != std::string::npos) {
+            expecting_mode = true;
+        } else if (expecting_mode && !cur_conn.empty()) {
+            const auto x_pos = line.find('x');
+            const auto at_pos = line.find('@');
+            if (x_pos != std::string::npos && at_pos != std::string::npos && at_pos > x_pos) {
+                size_t start = x_pos;
+                while (start > 0 && std::isdigit(static_cast<unsigned char>(line[start - 1]))) --start;
+                size_t end = at_pos + 1;
+                while (end < line.size() && (std::isdigit(static_cast<unsigned char>(line[end])) || line[end] == '.')) ++end;
+                modes[cur_conn] = line.substr(start, end - start);
+            }
+            expecting_mode = false;
+        }
+    }
+
+    struct Entry { std::string conn; int x; int y; };
+    std::vector<Entry> entries;
+    int min_x = 1000000, min_y = 1000000;
+
+    std::istringstream ss(spec);
+    std::string tok;
+    while (std::getline(ss, tok, ';')) {
+        const auto colon = tok.find(':');
+        const auto comma = tok.find(',');
+        if (colon == std::string::npos || comma == std::string::npos || comma <= colon) continue;
+        std::string conn = tok.substr(0, colon);
+        if (modes.find(conn) == modes.end()) continue;
+        try {
+            int x = std::stoi(tok.substr(colon + 1, comma - colon - 1));
+            int y = std::stoi(tok.substr(comma + 1));
+            min_x = std::min(min_x, x);
+            min_y = std::min(min_y, y);
+            entries.push_back({conn, x, y});
+        } catch (...) {}
+    }
+    if (entries.empty()) return false;
+
+    // Normalize so top-left of bounding box is (0, 0) as required by Mutter
+    std::vector<std::string> str_args = {"gdctl", "set"};
+    for (const auto& e : entries) {
+        str_args.push_back("-L");
+        str_args.push_back("--x");
+        str_args.push_back(std::to_string(e.x - min_x));
+        str_args.push_back("--y");
+        str_args.push_back(std::to_string(e.y - min_y));
+        if (e.conn == primary_conn) str_args.push_back("--primary");
+        str_args.push_back("-M");
+        str_args.push_back(e.conn);
+        if (!modes[e.conn].empty()) {
+            str_args.push_back("--mode");
+            str_args.push_back(modes[e.conn]);
+        }
+    }
+
+    std::vector<const char*> c_args;
+    c_args.reserve(str_args.size());
+    for (const auto& s : str_args) c_args.push_back(s.c_str());
+    Logger::log(LogLevel::Info, "DisplayDock", "Wende Drag-&-Drop-Layout an: " + spec);
+    spawn_detached(c_args);
+    return true;
 }
 
 bool SystemMonitor::apply_layout_preset(const std::string& preset) {

@@ -9,19 +9,19 @@
   <link rel="stylesheet" href="/style.css">
   <style>
     html, body { position: static; overflow: auto; height: auto; min-height: 100%; }
-    #ctrl-shell { max-width: 980px; margin: 0 auto; padding: 22px 24px 48px; display: flex; flex-direction: column; gap: 18px; }
-    .ctrl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+    #ctrl-shell { max-width: 1060px; margin: 0 auto; padding: 22px 24px 54px; display: flex; flex-direction: column; gap: 18px; }
+    .ctrl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 16px; }
     .ctrl-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
     .ctrl-header h1 { margin: 0; font-size: 26px; letter-spacing: -0.025em; }
     .btn-row { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 18px 16px; }
     .toggle-big {
-      padding: 10px 18px; border-radius: 999px; font-size: 14px; font-weight: 650; cursor: pointer;
-      border: 1px solid var(--border); background: var(--glass-pill); color: var(--text);
+      padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 650; cursor: pointer;
+      border: 1px solid var(--border); background: var(--glass-pill); color: var(--text); white-space: nowrap;
     }
     .toggle-big.on { background: rgba(255, 255, 255, 0.92); color: #09090b; border-color: transparent; }
     .mon-item { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 18px; border-top: 1px solid var(--divider); }
     .mon-item:first-child { border-top: none; }
-    .card-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px 0; }
+    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 18px 0; }
     .card-head .card-title { padding: 0; }
     .btn-danger {
       padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; cursor: pointer;
@@ -29,6 +29,36 @@
     }
     .btn-danger:hover { background: rgba(255, 255, 255, 0.18); }
     .link-btn { text-decoration: none; display: inline-flex; align-items: center; }
+
+    /* Interactive Drag & Drop Monitor Canvas */
+    #mon-stage-wrap { padding: 14px 18px 6px; }
+    #mon-stage {
+      position: relative; width: 100%; height: 220px; border-radius: 16px;
+      background: radial-gradient(circle at 50% 50%, rgba(255,255,255,0.04), rgba(0,0,0,0.45));
+      border: 1px solid var(--border); overflow: hidden; touch-action: none; user-select: none;
+    }
+    .mon-box {
+      position: absolute; border-radius: 10px; cursor: grab; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; text-align: center; padding: 4px;
+      background: rgba(255, 255, 255, 0.09); border: 1.5px solid rgba(255, 255, 255, 0.28);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4); transition: border-color 0.15s;
+    }
+    .mon-box.primary { background: rgba(255, 255, 255, 0.18); border-color: rgba(255, 255, 255, 0.72); }
+    .mon-box.dragging { cursor: grabbing; z-index: 10; border-color: #ffffff; }
+    .mon-box-name { font-size: 11px; font-weight: 700; color: #f5f5f7; line-height: 1.15; }
+    .mon-box-meta { font-size: 10px; color: rgba(235, 235, 240, 0.72); margin-top: 2px; }
+
+    /* QR & PIN Pairing */
+    .qr-wrap { display: flex; align-items: center; gap: 18px; padding: 14px 18px 16px; flex-wrap: wrap; }
+    #qr-box { width: 140px; height: 140px; border-radius: 12px; overflow: hidden; flex-shrink: 0; background: #f4f4f6; display: flex; align-items: center; justify-content: center; }
+    .qr-info { flex: 1; min-width: 180px; display: flex; flex-direction: column; gap: 10px; }
+    .pin-badge {
+      display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 10px;
+      background: rgba(255, 255, 255, 0.08); border: 1px solid var(--border); font-family: ui-monospace, monospace;
+      font-size: 16px; font-weight: 700; letter-spacing: 0.22em; width: fit-content;
+    }
+    .sub-slider-row { display: flex; align-items: center; gap: 10px; padding: 4px 18px 12px; }
+    .sub-slider-row .row-sub { min-width: 110px; }
   </style>
 </head>
 <body>
@@ -39,41 +69,99 @@
         <div id="ctrl-sub" class="row-sub">Zentrale Steuerung für PC, iPad & Pi 3 TV</div>
       </div>
       <div style="display:flex;gap:8px;align-items:center;">
-        <div class="status-pill"><span class="dot ok"></span><span id="ctrl-clients">0 Clients</span></div>
+        <div class="status-pill"><span class="dot ok"></span><span id="ctrl-clients">0 verbunden</span></div>
         <a href="/" class="sp-mini-btn link-btn">iPad-Ansicht</a>
       </div>
     </header>
 
-    <!-- 0. VERBUNDENE GERÄTE (TRENNEN / WIEDER VERBINDEN) -->
-    <section class="card">
-      <div class="card-head">
-        <div class="card-title">Verbundene Geräte</div>
-        <button id="btn-disconnect-all" class="btn-danger" style="display:none;">Alle trennen</button>
-      </div>
-      <div id="client-list"><div class="mon-item"><span class="row-sub">Keine Geräte verbunden</span></div></div>
-    </section>
-
+    <!-- 0. VERBUNDENE GERÄTE & QR-PAIRING -->
     <div class="ctrl-grid">
-      <!-- 1. AUDIO-AUSGABE (TV & IPAD) -->
+      <section class="card">
+        <div class="card-head">
+          <div class="card-title">Verbundene Geräte</div>
+          <button id="btn-disconnect-all" class="btn-danger" style="display:none;">Alle trennen</button>
+        </div>
+        <div id="client-list"><div class="mon-item"><span class="row-sub">Keine Geräte verbunden</span></div></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <div class="card-title">Schnell-Verbindung & PIN-Schutz</div>
+          <button id="btn-pin-toggle" class="toggle-big">PIN: AUS</button>
+        </div>
+        <div class="qr-wrap">
+          <div id="qr-box"></div>
+          <div class="qr-info">
+            <div>
+              <div class="row-title">QR-Code mit iPad / Handy scannen</div>
+              <div id="qr-url" class="row-sub mono" style="word-break:break-all;">http://192.168.178.50:8080/</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <div id="pin-display" class="pin-badge">----</div>
+              <button id="btn-pin-regen" class="dock-pill">Neue PIN</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 1. DRAG & DROP MONITOR-LAYOUT + SMART AUDIO -->
+    <div class="ctrl-grid">
+      <section class="card">
+        <div class="card-head">
+          <div class="card-title">Monitor-Layout (Drag & Drop)</div>
+          <button id="btn-apply-layout" class="dock-pill active" style="display:none;">Layout übernehmen</button>
+        </div>
+        <div id="mon-stage-wrap">
+          <div id="mon-stage"></div>
+        </div>
+        <div id="mon-list"><div class="mon-item"><span class="row-sub">Lade Monitore …</span></div></div>
+        <div class="btn-row">
+          <button class="dock-pill" data-layout="pi_left_ipad_below">Pi Links · iPad Unten</button>
+          <button class="dock-pill" data-layout="pi_right_ipad_below">Pi Rechts · iPad Unten</button>
+          <button class="dock-pill" data-layout="pi_left_ipad_right">Pi Links · iPad Rechts</button>
+        </div>
+      </section>
+
       <section class="card">
         <div class="card-title">Audio-Ausgabe (TV & iPad)</div>
         <div class="row">
           <div>
             <div class="row-title">Fernseher-Lautsprecher</div>
-            <div class="row-sub">PC-Ton über Pi 3 HDMI-Ausgang</div>
+            <div class="row-sub">PC-Ton über Pi 3 HDMI</div>
           </div>
           <button id="btn-tv-audio" class="toggle-big">Lädt …</button>
         </div>
+        <div class="sub-slider-row">
+          <span class="row-sub">TV-Pegel</span>
+          <input id="tv-vol" class="sp-slider" type="range" min="0" max="150" value="100">
+          <span id="tv-vol-val" class="mono">100%</span>
+        </div>
+
         <div class="row">
           <div>
             <div class="row-title">iPad-Lautsprecher</div>
-            <div class="row-sub">PC-Ton per WLAN direkt aufs iPad</div>
+            <div class="row-sub">PC-Ton per WLAN aufs iPad</div>
           </div>
           <button id="btn-ipad-audio" class="toggle-big">Lädt …</button>
         </div>
+        <div class="sub-slider-row">
+          <span class="row-sub">iPad-Pegel</span>
+          <input id="ipad-vol" class="sp-slider" type="range" min="0" max="150" value="100">
+          <span id="ipad-vol-val" class="mono">100%</span>
+        </div>
+
+        <div class="row">
+          <div>
+            <div class="row-title">Smart-Mute (PC-Headset)</div>
+            <div class="row-sub">Headset stumm, wenn TV-Audio an ist</div>
+          </div>
+          <button id="btn-auto-mute" class="toggle-big">AUS</button>
+        </div>
+
         <div class="row">
           <span class="row-title">PC-Lautstärke</span>
-          <input id="ctrl-vol" class="sp-slider" style="max-width:170px" type="range" min="0" max="100" value="50">
+          <input id="ctrl-vol" class="sp-slider" style="max-width:160px" type="range" min="0" max="100" value="50">
           <span id="ctrl-vol-val" class="mono">50%</span>
         </div>
         <div class="btn-row">
@@ -81,21 +169,10 @@
           <button class="dock-pill" data-act="mic_mute">Mikro Stumm</button>
         </div>
       </section>
-
-      <!-- 2. MONITOR-LAYOUT -->
-      <section class="card">
-        <div class="card-title">Aktive Monitore & Layout</div>
-        <div id="mon-list"><div class="mon-item"><span class="row-sub">Lade Monitore …</span></div></div>
-        <div class="btn-row">
-          <button class="dock-pill active" data-layout="pi_left_ipad_below">Pi Links · iPad Unten</button>
-          <button class="dock-pill" data-layout="pi_right_ipad_below">Pi Rechts · iPad Unten</button>
-          <button class="dock-pill" data-layout="pi_left_ipad_right">Pi Links · iPad Rechts</button>
-        </div>
-      </section>
     </div>
 
+    <!-- 2. SPOTIFY & APP-MIXER -->
     <div class="ctrl-grid">
-      <!-- 3. SPOTIFY & SUCHE -->
       <section class="card">
         <div class="card-title">Spotify Steuerung & Suche</div>
         <div class="row">
@@ -116,7 +193,6 @@
         <div id="c-search-res" class="search-results"></div>
       </section>
 
-      <!-- 4. APP-MIXER & PC TELEMETRY -->
       <section class="card">
         <div class="card-title">App-Mixer & System</div>
         <div class="row">
@@ -129,6 +205,7 @@
     </div>
   </div>
 
+  <script src="/qrcode.js"></script>
   <script src="/control.js"></script>
 </body>
 </html>

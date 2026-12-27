@@ -66,12 +66,16 @@ public:
     static bool execute_action(const std::string& action_id);
     static bool set_media_position(double seconds);
     static bool set_volume_percent(int percent);
+    static bool set_pc_mute(bool mute);
+    static std::string detect_lan_ip();
     // Positions virtual monitor `slot_index` (0 = Meta-0, 1 = Meta-1, ...) relative to anchor ("pc" or "ipad1").
     static bool dock_virtual_monitor(const std::string& position, size_t slot_index = 0,
                                      const std::string& anchor = "pc");
-    // Returns JSON of all active monitors (name, mode, position) and supports swapping Meta-0 <-> Meta-1.
+    // Returns JSON of all active monitors (name, mode, x, y, width, height, primary).
     static std::string monitors_json();
     static bool apply_layout_preset(const std::string& preset);
+    // Applies explicit drag-and-drop coordinates ("HDMI-1:0,0;Meta-0:1920,0") via gdctl.
+    static bool apply_layout_coords(const std::string& spec);
 
 private:
     double read_cpu_percent();
