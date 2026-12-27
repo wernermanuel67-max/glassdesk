@@ -708,6 +708,15 @@ bool SystemMonitor::dock_virtual_monitor(const std::string& position, size_t slo
 
     const std::string out = run_capture("gdctl show 2>/dev/null");
     if (out.empty()) {
+        const std::string script = find_display_layout_script();
+        if (!script.empty()) {
+            const std::string slot_s = std::to_string(slot_index);
+            const std::string anc_s = anchor.empty() ? "pc" : anchor;
+            Logger::log(LogLevel::Info, "DisplayDock",
+                        "Positioniere Monitor (Slot " + slot_s + " -> " + position + " an " + anc_s + ") via display_layout.py");
+            spawn_detached({"python3", script.c_str(), "dock", position.c_str(), slot_s.c_str(), anc_s.c_str()});
+            return true;
+        }
         Logger::log(LogLevel::Warn, "DisplayDock", "gdctl show lieferte keine Ausgabe.");
         return false;
     }

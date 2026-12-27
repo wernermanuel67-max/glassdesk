@@ -380,6 +380,39 @@ def apply_preset(backend, preset):
     return apply_coords(backend, entries, mons)
 
 
+def apply_dock(backend, position, slot_index=0, anchor="pc"):
+    mons = get_monitors(backend)
+    if len(mons) < 2:
+        return False
+    primary = next((m for m in mons if m.get("primary")), mons[0])
+    others = [m for m in mons if m["connector"] != primary["connector"]]
+    if not others:
+        return False
+
+    idx = min(max(0, int(slot_index)), len(others) - 1)
+    target = others[idx]
+    ref = others[0] if (anchor == "ipad1" and idx > 0) else primary
+
+    # Start from current positions of all monitors
+    pos_map = {m["connector"]: {"conn": m["connector"], "x": m["x"], "y": m["y"]} for m in mons}
+    rx, ry, rw, rh = ref["x"], ref["y"], ref["width"], ref["height"]
+    tw, th = target["width"], target["height"]
+
+    if position == "left":
+        nx, ny = rx - tw, ry
+    elif position == "right":
+        nx, ny = rx + rw, ry
+    elif position == "above":
+        nx, ny = rx, ry - th
+    elif position == "below":
+        nx, ny = rx, ry + rh
+    else:
+        return False
+
+    pos_map[target["connector"]] = {"conn": target["connector"], "x": nx, "y": ny}
+    return apply_coords(backend, list(pos_map.values()), mons)
+
+
 def main():
     desktop, backend = detect_desktop()
     cmd = sys.argv[1] if len(sys.argv) > 1 else "info"
@@ -406,6 +439,12 @@ def main():
         sys.exit(0 if ok else 1)
     elif cmd == "preset" and len(sys.argv) >= 3:
         ok = apply_preset(backend, sys.argv[2])
+        sys.exit(0 if ok else 1)
+    elif cmd == "dock" and len(sys.argv) >= 3:
+        pos = sys.argv[2]
+        slot = int(sys.argv[3]) if len(sys.argv) >= 4 else 0
+        anc = sys.argv[4] if len(sys.argv) >= 5 else "pc"
+        ok = apply_dock(backend, pos, slot, anc)
         sys.exit(0 if ok else 1)
     elif cmd == "create-virtual":
         if backend == "hyprctl":
